@@ -277,8 +277,9 @@
         <div id="subtab-members" class="card">
           <div class="card-head">
             <h3>회원 목록 및 계정(아이디·사번) 관리</h3>
+            <button id="btn-toggle-member-edit" type="button" class="btn btn-outline btn-sm">수정 모드</button>
           </div>
-          <form id="add-member-form" class="inline-form">
+          <form id="add-member-form" class="inline-form" hidden>
             <input id="new-login-id" type="text" placeholder="아이디 (메일 @앞)" required />
             <input id="new-emp-no" type="text" placeholder="사번 (비밀번호)" required />
             <input id="new-mbr-nm" type="text" placeholder="이름" required />
@@ -297,7 +298,7 @@
                   <th>이름</th>
                   <th>운영진</th>
                   <th>상태</th>
-                  <th class="col-action">저장</th>
+                  <th id="th-member-save" class="col-action" hidden>저장</th>
                 </tr>
               </thead>
               <tbody id="admin-member-tbody"></tbody>
@@ -309,8 +310,9 @@
         <div id="subtab-themes" class="card" hidden>
           <div class="card-head">
             <h3>방탈출 테마 관리</h3>
+            <button id="btn-toggle-theme-edit" type="button" class="btn btn-outline btn-sm">수정 모드</button>
           </div>
-          <form id="add-theme-form" class="inline-form">
+          <form id="add-theme-form" class="inline-form" hidden>
             <select id="new-rgn-nm" aria-label="지역 선택" required>
               <option value="강남">강남</option>
               <option value="홍대">홍대</option>
@@ -334,7 +336,7 @@
                   <th>테마명</th>
                   <th>장르</th>
                   <th>표시 여부</th>
-                  <th class="col-action">저장</th>
+                  <th id="th-theme-save" class="col-action" hidden>저장</th>
                 </tr>
               </thead>
               <tbody id="admin-theme-tbody"></tbody>

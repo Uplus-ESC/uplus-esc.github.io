@@ -22,6 +22,8 @@ const state = {
   matcherSelectedMbrIds: new Set(),
   schedSelectedMbrIds: new Set(),
   editingSchdId: null,
+  memberEditMode: false, // 회원 관리 조회/수정 모드 (기본: 조회)
+  themeEditMode: false,  // 테마 관리 조회/수정 모드 (기본: 조회)
 };
 
 function escapeHtml(str) {
@@ -667,9 +669,29 @@ function resetScheduleForm() {
 function renderMasterTab() {
   const { members, themes } = state.adminData;
 
+  // 회원 관리 모드 UI 동기화
+  const mbrBtn = document.getElementById("btn-toggle-member-edit");
+  mbrBtn.textContent = state.memberEditMode ? "조회 모드로 전환" : "수정 모드";
+  mbrBtn.classList.toggle("btn-primary", state.memberEditMode);
+  mbrBtn.classList.toggle("btn-outline", !state.memberEditMode);
+  document.getElementById("add-member-form").hidden = !state.memberEditMode;
+  document.getElementById("th-member-save").hidden = !state.memberEditMode;
+
   document.getElementById("admin-member-tbody").innerHTML = members
-    .map(
-      (m) => `
+    .map((m) => {
+      if (!state.memberEditMode) {
+        return `
+          <tr>
+            <td class="muted">${escapeHtml(m.mbr_id)}</td>
+            <td>${escapeHtml(m.login_id)}</td>
+            <td class="muted">${escapeHtml(m.emp_no)}</td>
+            <td><strong>${escapeHtml(m.mbr_nm)}</strong></td>
+            <td>${m.admin_yn === "Y" ? '<span class="badge badge-club">운영진</span>' : '<span class="muted">일반</span>'}</td>
+            <td>${m.actv_yn === "Y" ? '<span class="badge badge-prsn">활동중</span>' : '<span class="badge badge-todo">비활성</span>'}</td>
+          </tr>
+        `;
+      }
+      return `
       <tr data-member-row="${m.mbr_id}">
         <td class="muted">${escapeHtml(m.mbr_id)}</td>
         <td><input type="text" class="table-input" data-field="login_id" value="${escapeHtml(m.login_id)}" /></td>
@@ -691,12 +713,32 @@ function renderMasterTab() {
           <button type="button" class="btn btn-outline btn-sm" data-save-member="${m.mbr_id}">저장</button>
         </td>
       </tr>
-    `
-    )
+    `;
+    })
     .join("");
+
+  // 테마 관리 모드 UI 동기화
+  const thmBtn = document.getElementById("btn-toggle-theme-edit");
+  thmBtn.textContent = state.themeEditMode ? "조회 모드로 전환" : "수정 모드";
+  thmBtn.classList.toggle("btn-primary", state.themeEditMode);
+  thmBtn.classList.toggle("btn-outline", !state.themeEditMode);
+  document.getElementById("add-theme-form").hidden = !state.themeEditMode;
+  document.getElementById("th-theme-save").hidden = !state.themeEditMode;
 
   document.getElementById("admin-theme-tbody").innerHTML = themes
     .map((t) => {
+      if (!state.themeEditMode) {
+        return `
+          <tr>
+            <td class="muted">${escapeHtml(t.thm_id)}</td>
+            <td>${escapeHtml(t.rgn_nm)}</td>
+            <td>${escapeHtml(t.cafe_nm)}</td>
+            <td><strong>${escapeHtml(t.thm_nm)}</strong></td>
+            <td>${t.horr_yn === "Y" ? '<span class="badge badge-horror" style="margin-left:0">공포</span>' : '<span class="muted">일반</span>'}</td>
+            <td>${t.use_yn === "Y" ? '<span class="badge badge-prsn">Y</span>' : '<span class="badge badge-todo">N</span>'}</td>
+          </tr>
+        `;
+      }
       const normalizedRegion = REGIONS.includes(t.rgn_nm) ? t.rgn_nm : "기타";
       const regionOpts = REGIONS.map(
         (r) => `<option value="${r}" ${normalizedRegion === r ? "selected" : ""}>${r}</option>`
@@ -799,9 +841,9 @@ const ADMIN_HELP = {
   master: `
     <strong>회원 · 테마 · 기록 관리 사용법</strong>
     <ul>
-      <li><strong>회원 관리:</strong> 신규 회원을 등록하거나 아이디(메일 @앞)·사번·운영진 권한·활동 상태를 수정할 수 있습니다.</li>
-      <li><strong>테마 관리:</strong> 지역 선택·카페·테마명·장르(공포/일반)·표시 여부(<code>Y</code>/<code>N</code>)를 바로 수정하고 저장할 수 있습니다.</li>
-      <li><strong>활동 기록 보정:</strong> 개별 ESC/개인 기록의 누락이나 오타를 직접 추가·삭제합니다.</li>
+      <li><strong>회원 관리:</strong> 기본은 조회 모드이며, 우측 상단 <code>수정 모드</code>를 눌러 회원 추가 및 아이디·사번·권한을 수정합니다.</li>
+      <li><strong>테마 관리:</strong> 기본은 조회 모드이며, <code>수정 모드</code>에서 테마 추가 및 지역·장르·표시 여부(<code>Y</code>/<code>N</code>)를 수정합니다.</li>
+      <li><strong>활동 기록 보정:</strong> 개별 ESC/개인 기록의 누락이나 오타를 직접 추가·삭제합니다. (모임 일정 수정은 월별 모임 관리 탭 이용)</li>
     </ul>
   `,
 };
@@ -1058,7 +1100,12 @@ function bindEvents() {
     }
   });
 
-  // 탭 3-1: 회원 관리
+  // 탭 3-1: 회원 관리 (조회/수정 토글)
+  document.getElementById("btn-toggle-member-edit").addEventListener("click", () => {
+    state.memberEditMode = !state.memberEditMode;
+    renderMasterTab();
+  });
+
   document.getElementById("add-member-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
@@ -1101,7 +1148,12 @@ function bindEvents() {
     }
   });
 
-  // 탭 3-2: 테마 관리
+  // 탭 3-2: 테마 관리 (조회/수정 토글)
+  document.getElementById("btn-toggle-theme-edit").addEventListener("click", () => {
+    state.themeEditMode = !state.themeEditMode;
+    renderMasterTab();
+  });
+
   document.getElementById("add-theme-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
