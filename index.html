@@ -13,7 +13,7 @@
        1. 사원번호 로그인 화면
        ========================================================= -->
   <main id="login-view" class="login-shell">
-    <section class="login-card" aria-labelledby="login-title">
+    <section class="login-card" aria-label="ESC 로그인">
       <div class="card-top-row">
         <div class="brand-badge">ESC</div>
         <div class="info-help">
@@ -28,7 +28,6 @@
           </div>
         </div>
       </div>
-      <h1 id="login-title">방탈출 동호회 활동 관리</h1>
       <p class="muted">회사 메일 아이디(@ 앞부분)와 비밀번호(사번)로 입장하세요.</p>
 
       <form id="login-form" class="login-form">
@@ -68,29 +67,29 @@
         <span id="user-badge" class="user-badge"></span>
       </div>
       <nav class="topbar-actions" aria-label="화면 전환">
-        <button id="btn-mode-member" type="button" class="btn btn-ghost" hidden>내 테마 기록</button>
-        <button id="btn-mode-admin" type="button" class="btn btn-ghost" hidden>운영진 관리</button>
+        <button id="btn-mode-member" type="button" class="btn btn-ghost" hidden>활동 기록</button>
+        <button id="btn-mode-admin" type="button" class="btn btn-ghost" hidden>admin</button>
         <button id="btn-logout" type="button" class="btn btn-outline">나가기</button>
       </nav>
     </header>
 
-    <!-- 2-1. 일반 회원: 내 테마 기록 화면 -->
+    <!-- 2-1. 일반 회원: 활동 기록 화면 -->
     <main id="member-view" class="container">
       <section class="page-head">
         <div>
-          <h2>내 테마 기록</h2>
-          <p class="muted">동호회 공식 기록은 잠금 처리되며, 개인적으로 다녀온 방탈출만 자유롭게 체크할 수 있습니다.</p>
+          <h2>활동 기록</h2>
+          <p class="muted">체험 여부에서 미체험 ↔ 개인을 클릭해 전환할 수 있습니다. (ESC 기록은 수정 불가)</p>
         </div>
         <div class="page-head-right">
           <div id="member-summary" class="summary-pills" aria-live="polite"></div>
           <div class="info-help">
-            <button type="button" class="info-btn" aria-label="내 테마 기록 도움말" aria-expanded="false">i</button>
+            <button type="button" class="info-btn" aria-label="활동 기록 도움말" aria-expanded="false">i</button>
             <div class="info-popover" role="tooltip">
-              <strong>내 테마 기록 사용법</strong>
+              <strong>활동 기록 사용법</strong>
               <ul>
-                <li><strong>동호회 기록(🔒):</strong> 공식 모임 이력으로, 운영진만 수정할 수 있습니다.</li>
-                <li><strong>개인 활동 체크:</strong> 동호회 외에 개인적으로 다녀온 테마를 체크해 두면, 다음 모임 추천 시 중복되지 않습니다.</li>
-                <li><strong>필터:</strong> 안 한 테마만 모아보거나 <code>공포 제외</code>·지역·검색어로 빠르게 찾을 수 있습니다.</li>
+                <li><strong>ESC:</strong> 동호회 공식 활동 이력으로, 클릭해도 변경되지 않습니다.</li>
+                <li><strong>미체험 ↔ 개인:</strong> 체험 여부 배지를 클릭하면 개인 체험 여부를 바로 전환할 수 있습니다.</li>
+                <li><strong>필터:</strong> 미체험만 모아보거나 <code>공포 제외</code>·지역·검색어로 빠르게 찾을 수 있습니다.</li>
               </ul>
             </div>
           </div>
@@ -98,10 +97,10 @@
       </section>
 
       <section class="toolbar" aria-label="테마 필터">
-        <div class="segmented" role="group" aria-label="체험 상태 필터">
+        <div class="segmented" role="group" aria-label="체험 여부 필터">
           <button type="button" class="seg-btn active" data-filter="ALL">전체</button>
-          <button type="button" class="seg-btn" data-filter="TODO">안 한 테마</button>
-          <button type="button" class="seg-btn" data-filter="CLUB">동호회</button>
+          <button type="button" class="seg-btn" data-filter="TODO">미체험</button>
+          <button type="button" class="seg-btn" data-filter="CLUB">ESC</button>
           <button type="button" class="seg-btn" data-filter="PRSN">개인</button>
         </div>
         <div class="toolbar-right">
@@ -122,8 +121,7 @@
               <th>지역</th>
               <th>카페</th>
               <th>테마명</th>
-              <th>내 기록</th>
-              <th class="col-action">개인 활동</th>
+              <th class="col-action">체험 여부</th>
             </tr>
           </thead>
           <tbody id="member-theme-tbody"></tbody>
@@ -214,12 +212,24 @@
 
           <form id="schedule-form" class="form-grid">
             <div class="field">
-              <label for="sched-date">모임 일자 (YYYY-MM-DD 또는 YYYY-MM)</label>
-              <input id="sched-date" type="text" placeholder="예: 2026-12-15 또는 2026-10" required />
+              <label for="sched-year">모임 일자</label>
+              <div class="ym-select-group">
+                <select id="sched-year" aria-label="연도 선택" required></select>
+                <select id="sched-month" aria-label="월 선택" required></select>
+              </div>
             </div>
             <div class="field">
-              <label for="sched-theme">선정 테마</label>
-              <select id="sched-theme" required></select>
+              <label for="sched-theme-search">선정 테마</label>
+              <div class="searchable-select" id="sched-theme-box">
+                <input
+                  id="sched-theme-search"
+                  type="text"
+                  placeholder="테마명, 카페명, 지역으로 검색..."
+                  autocomplete="off"
+                />
+                <input id="sched-theme" type="hidden" required />
+                <div id="sched-theme-dropdown" class="ss-dropdown" hidden></div>
+              </div>
             </div>
             <div class="field field-full">
               <label for="sched-memo">메모 (선택)</label>
@@ -301,7 +311,14 @@
             <h3>방탈출 테마 관리</h3>
           </div>
           <form id="add-theme-form" class="inline-form">
-            <input id="new-rgn-nm" type="text" placeholder="지역 (예: 강남)" required />
+            <select id="new-rgn-nm" aria-label="지역 선택" required>
+              <option value="강남">강남</option>
+              <option value="홍대">홍대</option>
+              <option value="건대">건대</option>
+              <option value="신촌">신촌</option>
+              <option value="잠실">잠실</option>
+              <option value="기타">기타</option>
+            </select>
             <input id="new-cafe-nm" type="text" placeholder="카페명" required />
             <input id="new-thm-nm" type="text" placeholder="테마명" required />
             <label class="check-inline">
@@ -318,7 +335,8 @@
                   <th>카페</th>
                   <th>테마명</th>
                   <th>장르</th>
-                  <th>추천 노출</th>
+                  <th>표시 여부</th>
+                  <th class="col-action">저장</th>
                 </tr>
               </thead>
               <tbody id="admin-theme-tbody"></tbody>

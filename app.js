@@ -4,6 +4,9 @@
  * 외부 CDN 의존성 없이 브라우저 기본 fetch로 Supabase REST API 및 RPC를 직접 호출합니다.
  */
 
+// 표준 지역 목록 (의정부, 외대 등은 '기타'로 통합 관리)
+const REGIONS = ["강남", "홍대", "건대", "신촌", "잠실", "기타"];
+
 const state = {
   user: null,
   mode: "member",
@@ -159,7 +162,7 @@ async function switchMode(mode) {
 }
 
 // =====================================================================
-// 2. 일반 회원: 내 테마 기록 조회 및 개인 활동 체크
+// 2. 일반 회원: 활동 기록 조회 및 개인 활동 체크
 // =====================================================================
 async function loadMemberThemes() {
   const [themes, myActs] = await Promise.all([
@@ -199,8 +202,8 @@ function renderMemberThemes() {
 
   document.getElementById("member-summary").innerHTML = `
     <span class="pill">전체 <strong>${all.length}</strong></span>
-    <span class="pill">안 한 테마 <strong>${todoCnt}</strong></span>
-    <span class="pill">동호회 <strong>${clubCnt}</strong></span>
+    <span class="pill">미체험 <strong>${todoCnt}</strong></span>
+    <span class="pill">ESC <strong>${clubCnt}</strong></span>
     <span class="pill">개인 <strong>${prsnCnt}</strong></span>
   `;
 
@@ -223,29 +226,35 @@ function renderMemberThemes() {
 
   const tbody = document.getElementById("member-theme-tbody");
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">조건에 맞는 테마가 없습니다.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">조건에 맞는 테마가 없습니다.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = filtered
     .map((t) => {
-      let statusBadge = `<span class="badge badge-todo">미체험</span>`;
-      let actionHtml = `
-        <button type="button" class="btn btn-outline btn-sm" data-personal-toggle="${t.thm_id}" data-done="true">
-          개인 완료 체크
-        </button>
+      // 체험 여부 통합 셀: ESC는 클릭 불가, 미체험 <-> 개인은 클릭으로 즉시 전환
+      let statusCell = `
+        <button
+          type="button"
+          class="badge badge-todo badge-toggle"
+          data-personal-toggle="${t.thm_id}"
+          data-done="true"
+          title="클릭하면 개인 체험으로 변경됩니다"
+        >미체험</button>
       `;
 
       if (t.actv_type_cd === "CLUB") {
-        const ymLabel = t.actv_ym ? `${escapeHtml(t.actv_ym)} 동호회` : "동호회";
-        statusBadge = `<span class="badge badge-club">${ymLabel}</span>`;
-        actionHtml = `<span class="lock-hint">🔒 수정 불가</span>`;
+        const titleTip = t.actv_ym ? `ESC 공식 활동 (${t.actv_ym}) - 수정 불가` : "ESC 공식 활동 - 수정 불가";
+        statusCell = `<span class="badge badge-club badge-static" title="${escapeHtml(titleTip)}">ESC</span>`;
       } else if (t.actv_type_cd === "PRSN") {
-        statusBadge = `<span class="badge badge-prsn">개인 활동</span>`;
-        actionHtml = `
-          <button type="button" class="btn btn-danger btn-sm" data-personal-toggle="${t.thm_id}" data-done="false">
-            체크 해제
-          </button>
+        statusCell = `
+          <button
+            type="button"
+            class="badge badge-prsn badge-toggle"
+            data-personal-toggle="${t.thm_id}"
+            data-done="false"
+            title="클릭하면 미체험으로 변경됩니다"
+          >개인</button>
         `;
       }
 
@@ -254,8 +263,7 @@ function renderMemberThemes() {
           <td>${escapeHtml(t.rgn_nm)}</td>
           <td>${escapeHtml(t.cafe_nm)}</td>
           <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
-          <td>${statusBadge}</td>
-          <td class="col-action">${actionHtml}</td>
+          <td class="col-action">${statusCell}</td>
         </tr>
       `;
     })
@@ -440,21 +448,102 @@ async function copyKakaoCandidates() {
 }
 
 // ---------------- 탭 2: 월별 모임 일정 관리 ----------------
+function initScheduleYearMonthSelects() {
+  const yearSel = document.getElementById("sched-year");
+  const monthSel = document.getElementById("sched-month");
+  if (!yearSel.options.length) {
+    const years = [];
+    for (let y = 2024; y <= 2030; y++) years.push(y);
+    yearSel.innerHTML = years.map((y) => `<option value="${y}">${y}년</option>`).join("");
+  }
+  if (!monthSel.options.length) {
+    const months = [];
+    for (let m = 1; m <= 12; m++) {
+      const mm = String(m).padStart(2, "0");
+      months.push(`<option value="${mm}">${m}월</option>`);
+    }
+    monthSel.innerHTML = months.join("");
+  }
+  if (!state.editingSchdId && !yearSel.dataset.initialized) {
+    const now = new Date();
+    yearSel.value = String(now.getFullYear());
+    monthSel.value = String(now.getMonth() + 1).padStart(2, "0");
+    yearSel.dataset.initialized = "true";
+  }
+}
+
+function setScheduleYearMonth(ymStr) {
+  initScheduleYearMonthSelects();
+  const [y, m] = String(ymStr || "").split("-");
+  if (y) document.getElementById("sched-year").value = y;
+  if (m) document.getElementById("sched-month").value = m.padStart(2, "0");
+}
+
+function getScheduleYearMonth() {
+  const y = document.getElementById("sched-year").value;
+  const m = document.getElementById("sched-month").value;
+  return `${y}-${m}`;
+}
+
+function formatThemeLabel(t) {
+  return `[${t.rgn_nm}] ${t.cafe_nm} - ${t.thm_nm}`;
+}
+
+function setSelectedScheduleTheme(thmId) {
+  const hiddenInput = document.getElementById("sched-theme");
+  const searchInput = document.getElementById("sched-theme-search");
+  const found = state.adminData.themes.find((t) => t.thm_id === thmId);
+  if (found) {
+    hiddenInput.value = found.thm_id;
+    searchInput.value = formatThemeLabel(found);
+  } else {
+    hiddenInput.value = "";
+    searchInput.value = "";
+  }
+}
+
+function renderThemeSearchDropdown(query = "") {
+  const dropdown = document.getElementById("sched-theme-dropdown");
+  const selectedId = document.getElementById("sched-theme").value;
+  const q = query.trim().toLowerCase();
+
+  // 표시 여부 Y인 테마(또는 현재 수정 중인 테마) 대상 검색
+  const list = state.adminData.themes.filter((t) => {
+    if (t.use_yn !== "Y" && t.thm_id !== selectedId) return false;
+    if (!q) return true;
+    return `${t.rgn_nm} ${t.cafe_nm} ${t.thm_nm}`.toLowerCase().includes(q);
+  });
+
+  if (!list.length) {
+    dropdown.innerHTML = `<div class="ss-empty">검색 결과가 없습니다.</div>`;
+    return;
+  }
+
+  dropdown.innerHTML = list
+    .map(
+      (t) => `
+      <button
+        type="button"
+        class="ss-item ${t.thm_id === selectedId ? "selected" : ""}"
+        data-pick-theme="${t.thm_id}"
+      >
+        <span>${escapeHtml(formatThemeLabel(t))}</span>
+        ${horrorBadge(t.horr_yn)}
+      </button>
+    `
+    )
+    .join("");
+}
+
 function renderSchedulesTab() {
-  const activeThemes = state.adminData.themes.filter((t) => t.use_yn === "Y");
+  initScheduleYearMonthSelects();
   const activeMembers = state.adminData.members.filter((m) => m.actv_yn === "Y");
 
-  const themeSelect = document.getElementById("sched-theme");
-  const prevTheme = themeSelect.value;
-  themeSelect.innerHTML =
-    '<option value="">테마 선택</option>' +
-    activeThemes
-      .map(
-        (t) =>
-          `<option value="${t.thm_id}">[${escapeHtml(t.rgn_nm)}] ${escapeHtml(t.cafe_nm)} - ${escapeHtml(t.thm_nm)}</option>`
-      )
-      .join("");
-  if (prevTheme) themeSelect.value = prevTheme;
+  // 현재 선택된 테마 라벨 유지
+  const currentThmId = document.getElementById("sched-theme").value;
+  if (currentThmId) {
+    setSelectedScheduleTheme(currentThmId);
+  }
 
   document.getElementById("sched-member-chips").innerHTML = activeMembers
     .map((m) => {
@@ -550,8 +639,8 @@ function startEditSchedule(schdId) {
   document.getElementById("btn-submit-sched").textContent = "수정 저장";
   document.getElementById("btn-cancel-sched-edit").hidden = false;
 
-  document.getElementById("sched-date").value = target.actv_dt;
-  document.getElementById("sched-theme").value = target.thm_id;
+  setScheduleYearMonth(target.actv_dt);
+  setSelectedScheduleTheme(target.thm_id);
   document.getElementById("sched-memo").value = target.memo_txt || "";
   state.schedSelectedMbrIds = new Set(target.members.map((m) => m.mbr_id));
   renderSchedulesTab();
@@ -567,6 +656,9 @@ function resetScheduleForm() {
   document.getElementById("btn-submit-sched").textContent = "모임 일정 등록";
   document.getElementById("btn-cancel-sched-edit").hidden = true;
   document.getElementById("schedule-form").reset();
+  setSelectedScheduleTheme("");
+  const now = new Date();
+  setScheduleYearMonth(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
   state.schedSelectedMbrIds.clear();
   renderSchedulesTab();
 }
@@ -604,36 +696,37 @@ function renderMasterTab() {
     .join("");
 
   document.getElementById("admin-theme-tbody").innerHTML = themes
-    .map(
-      (t) => `
-      <tr>
+    .map((t) => {
+      const normalizedRegion = REGIONS.includes(t.rgn_nm) ? t.rgn_nm : "기타";
+      const regionOpts = REGIONS.map(
+        (r) => `<option value="${r}" ${normalizedRegion === r ? "selected" : ""}>${r}</option>`
+      ).join("");
+      return `
+      <tr data-theme-row="${t.thm_id}">
         <td class="muted">${escapeHtml(t.thm_id)}</td>
-        <td>${escapeHtml(t.rgn_nm)}</td>
-        <td>${escapeHtml(t.cafe_nm)}</td>
-        <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
         <td>
-          <button
-            type="button"
-            class="btn btn-sm ${t.horr_yn === "Y" ? "btn-danger" : "btn-outline"}"
-            data-toggle-horror="${t.thm_id}"
-            data-next-horror="${t.horr_yn === "Y" ? "N" : "Y"}"
-          >
-            ${t.horr_yn === "Y" ? "공포" : "일반"}
-          </button>
+          <select data-field="rgn_nm">${regionOpts}</select>
+        </td>
+        <td><input type="text" class="table-input" data-field="cafe_nm" value="${escapeHtml(t.cafe_nm)}" /></td>
+        <td><input type="text" class="table-input table-input-wide" data-field="thm_nm" value="${escapeHtml(t.thm_nm)}" /></td>
+        <td>
+          <select data-field="horr_yn">
+            <option value="N" ${t.horr_yn === "N" ? "selected" : ""}>일반</option>
+            <option value="Y" ${t.horr_yn === "Y" ? "selected" : ""}>공포</option>
+          </select>
         </td>
         <td>
-          <button
-            type="button"
-            class="btn btn-sm ${t.use_yn === "Y" ? "btn-success" : "btn-outline"}"
-            data-toggle-theme="${t.thm_id}"
-            data-next-use="${t.use_yn === "Y" ? "N" : "Y"}"
-          >
-            ${t.use_yn === "Y" ? "노출중" : "숨김(종료)"}
-          </button>
+          <select data-field="use_yn">
+            <option value="Y" ${t.use_yn === "Y" ? "selected" : ""}>Y</option>
+            <option value="N" ${t.use_yn === "N" ? "selected" : ""}>N</option>
+          </select>
+        </td>
+        <td class="col-action">
+          <button type="button" class="btn btn-outline btn-sm" data-save-theme="${t.thm_id}">저장</button>
         </td>
       </tr>
-    `
-    )
+    `;
+    })
     .join("");
 
   const mbrOptions = members
@@ -707,8 +800,8 @@ const ADMIN_HELP = {
     <strong>회원 · 테마 · 기록 관리 사용법</strong>
     <ul>
       <li><strong>회원 관리:</strong> 신규 회원을 등록하거나 아이디(메일 @앞)·사번·운영진 권한·활동 상태를 수정할 수 있습니다.</li>
-      <li><strong>테마 관리:</strong> 새 테마 추가, 클릭 한 번으로 <code>공포/일반</code> 전환, 종료 테마 <code>숨김</code> 처리가 가능합니다.</li>
-      <li><strong>활동 기록 보정:</strong> 개별 동호회/개인 기록의 누락이나 오타를 직접 추가·삭제합니다.</li>
+      <li><strong>테마 관리:</strong> 지역 선택·카페·테마명·장르(공포/일반)·표시 여부(<code>Y</code>/<code>N</code>)를 바로 수정하고 저장할 수 있습니다.</li>
+      <li><strong>활동 기록 보정:</strong> 개별 ESC/개인 기록의 누락이나 오타를 직접 추가·삭제합니다.</li>
     </ul>
   `,
 };
@@ -836,11 +929,39 @@ function bindEvents() {
     if (!btn) return;
     resetScheduleForm();
     state.schedSelectedMbrIds = new Set(state.matcherSelectedMbrIds);
-    document.getElementById("sched-theme").value = btn.dataset.quickSchedule;
+    setSelectedScheduleTheme(btn.dataset.quickSchedule);
     renderSchedulesTab();
     switchAdminTab("schedules");
-    document.getElementById("sched-date").focus();
+    document.getElementById("sched-year").focus();
     showToast("선택한 테마와 인원이 모임 등록 폼에 채워졌습니다.");
+  });
+
+  // 탭 2: 선정 테마 검색 가능한 드롭다운
+  const themeSearchInput = document.getElementById("sched-theme-search");
+  const themeDropdown = document.getElementById("sched-theme-dropdown");
+
+  themeSearchInput.addEventListener("focus", () => {
+    renderThemeSearchDropdown("");
+    themeDropdown.hidden = false;
+  });
+
+  themeSearchInput.addEventListener("input", () => {
+    document.getElementById("sched-theme").value = "";
+    renderThemeSearchDropdown(themeSearchInput.value);
+    themeDropdown.hidden = false;
+  });
+
+  themeDropdown.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-pick-theme]");
+    if (!item) return;
+    setSelectedScheduleTheme(item.dataset.pickTheme);
+    themeDropdown.hidden = true;
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#sched-theme-box")) {
+      themeDropdown.hidden = true;
+    }
   });
 
   // 탭 2: 월별 모임 관리
@@ -859,11 +980,16 @@ function bindEvents() {
 
   document.getElementById("schedule-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const actv_dt = document.getElementById("sched-date").value.trim();
+    const actv_dt = getScheduleYearMonth();
     const thm_id = document.getElementById("sched-theme").value;
     const memo_txt = document.getElementById("sched-memo").value.trim();
     const mbr_ids = [...state.schedSelectedMbrIds];
 
+    if (!thm_id) {
+      showToast("선정 테마를 검색 목록에서 선택해 주세요.");
+      themeSearchInput.focus();
+      return;
+    }
     if (mbr_ids.length === 0) {
       showToast("참여 인원을 1명 이상 선택해 주세요.");
       return;
@@ -994,30 +1120,28 @@ function bindEvents() {
   });
 
   document.getElementById("admin-theme-tbody").addEventListener("click", async (e) => {
-    const horrBtn = e.target.closest("[data-toggle-horror]");
-    if (horrBtn) {
-      try {
-        await sbFetch(`themes?thm_id=eq.${encodeURIComponent(horrBtn.dataset.toggleHorror)}`, {
-          method: "PATCH",
-          body: JSON.stringify({ horr_yn: horrBtn.dataset.nextHorror }),
-        });
-        await loadAdminBootstrap();
-        showToast(horrBtn.dataset.nextHorror === "Y" ? "공포 테마로 표시했습니다." : "일반 테마로 변경했습니다.");
-      } catch (err) {
-        showToast(err.message);
-      }
+    const saveBtn = e.target.closest("[data-save-theme]");
+    if (!saveBtn) return;
+    const thmId = saveBtn.dataset.saveTheme;
+    const row = saveBtn.closest("tr");
+    const payload = {
+      rgn_nm: row.querySelector('[data-field="rgn_nm"]').value,
+      cafe_nm: row.querySelector('[data-field="cafe_nm"]').value.trim(),
+      thm_nm: row.querySelector('[data-field="thm_nm"]').value.trim(),
+      horr_yn: row.querySelector('[data-field="horr_yn"]').value,
+      use_yn: row.querySelector('[data-field="use_yn"]').value,
+    };
+    if (!payload.cafe_nm || !payload.thm_nm) {
+      showToast("카페명과 테마명을 입력해 주세요.");
       return;
     }
-
-    const btn = e.target.closest("[data-toggle-theme]");
-    if (!btn) return;
     try {
-      await sbFetch(`themes?thm_id=eq.${encodeURIComponent(btn.dataset.toggleTheme)}`, {
+      await sbFetch(`themes?thm_id=eq.${encodeURIComponent(thmId)}`, {
         method: "PATCH",
-        body: JSON.stringify({ use_yn: btn.dataset.nextUse }),
+        body: JSON.stringify(payload),
       });
       await loadAdminBootstrap();
-      showToast("테마 노출 상태를 변경했습니다.");
+      showToast("테마 정보를 저장했습니다.");
     } catch (err) {
       showToast(err.message);
     }

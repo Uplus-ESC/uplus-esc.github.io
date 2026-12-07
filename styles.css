@@ -504,6 +504,39 @@ select:focus {
   margin-left: 6px;
 }
 
+.badge-toggle {
+  border: 1px solid transparent;
+  cursor: pointer;
+  min-width: 62px;
+  justify-content: center;
+  transition: transform 0.1s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.badge-toggle.badge-todo {
+  border-color: var(--border);
+}
+
+.badge-toggle.badge-todo:hover {
+  border-color: var(--prsn-fg);
+  color: var(--prsn-fg);
+}
+
+.badge-toggle.badge-prsn {
+  border-color: rgba(86, 211, 100, 0.4);
+}
+
+.badge-toggle.badge-prsn:hover {
+  border-color: var(--danger-fg);
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+}
+
+.badge-static {
+  min-width: 62px;
+  justify-content: center;
+  cursor: default;
+}
+
 .lock-hint {
   font-size: 12px;
   color: var(--muted);
@@ -586,6 +619,69 @@ select:focus {
   width: 110px;
   padding: 5px 8px !important;
   font-size: 13px !important;
+}
+
+.table-input-wide {
+  width: 170px;
+}
+
+/* ---------------- 연도+월 선택 & 검색 가능한 드롭다운 ---------------- */
+.ym-select-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.searchable-select {
+  position: relative;
+}
+
+.searchable-select input[type="text"] {
+  width: 100%;
+}
+
+.ss-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  background: #1c222b;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  z-index: 50;
+  padding: 4px;
+}
+
+.ss-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ss-item:hover,
+.ss-item.selected {
+  background: var(--club-bg);
+  color: var(--club-fg);
+}
+
+.ss-empty {
+  padding: 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .schedule-list {
