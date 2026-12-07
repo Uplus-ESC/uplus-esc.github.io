@@ -1,7 +1,7 @@
 /**
  * ESC 방탈출 동호회 활동·모임 관리 클라이언트 스크립트 (Supabase + GitHub Pages 버전)
  *
- * 외부 CDN 의존성 없이 브라우저 기본 fetch로 Supabase REST API 및 RPC를 직접 호출합니다.
+ * 외부 CDN 의존성 없이 브라우저 기본 fetch로 Supabase 보안 RPC만 호출합니다.
  */
 
 // 표준 지역 목록 (강남, 홍대, 신촌 외 지역은 '기타'로 통합 관리)
@@ -9,6 +9,7 @@ const REGIONS = ["강남", "홍대", "신촌", "기타"];
 
 const state = {
   user: null,
+  credentials: { loginId: "", empNo: "" }, // RPC 서버 인증용 세션 자격증명
   mode: "member",
   memberThemes: [],
   memberFilter: "ALL",
@@ -40,7 +41,7 @@ function horrorBadge(horrYn) {
 }
 
 // =====================================================================
-// Supabase REST / RPC 호출 도우미
+// Supabase RPC 호출 도우미
 // =====================================================================
 function getSupabaseConfig() {
   const cfg = window.ESC_CONFIG || {};
@@ -84,6 +85,15 @@ async function sbRpc(fnName, params = {}) {
   });
 }
 
+// 현재 로그인한 사용자의 자격증명을 자동으로 담아 보안 RPC를 호출합니다.
+async function sbAuthedRpc(fnName, params = {}) {
+  return sbRpc(fnName, {
+    p_login_id: state.credentials.loginId,
+    p_emp_no: state.credentials.empNo,
+    ...params,
+  });
+}
+
 // 하단 토스트 메시지 표시
 let toastTimer = null;
 function showToast(message) {
@@ -99,7 +109,7 @@ function showToast(message) {
 // =====================================================================
 // 1. 로그인 / 로그아웃 / 모드 전환
 // =====================================================================
-async function loginWithCredentials(loginId, empNo) {
+async function loginWithCredentials(loginId, empNo, isAuto = false) {
   const errEl = document.getElementById("login-error");
   errEl.hidden = true;
 
@@ -112,13 +122,10 @@ async function loginWithCredentials(loginId, empNo) {
       throw new Error("아이디 또는 비밀번호(사번)가 일치하지 않습니다.");
     }
     const member = rows[0];
-    if (member.actv_yn !== "Y") {
-      throw new Error("비활성화된 회원입니다. 운영진에게 문의해 주세요.");
-    }
-
     state.user = member;
+    state.credentials = { loginId: member.login_id, empNo: empNo.trim() };
     localStorage.setItem("esc_login_id", member.login_id);
-    localStorage.setItem("esc_emp_no", member.emp_no);
+    localStorage.setItem("esc_emp_no", empNo.trim());
 
     document.getElementById("login-view").hidden = true;
     document.getElementById("app-view").hidden = false;
@@ -133,6 +140,12 @@ async function loginWithCredentials(loginId, empNo) {
 
     await switchMode("member");
   } catch (err) {
+    // 자동 로그인 실패 시 저장된 옛날 계정 정보를 정리합니다.
+    if (isAuto) {
+      localStorage.removeItem("esc_login_id");
+      localStorage.removeItem("esc_emp_no");
+      return;
+    }
     errEl.textContent = err.message;
     errEl.hidden = false;
   }
@@ -140,6 +153,7 @@ async function loginWithCredentials(loginId, empNo) {
 
 function logout() {
   state.user = null;
+  state.credentials = { loginId: "", empNo: "" };
   localStorage.removeItem("esc_login_id");
   localStorage.removeItem("esc_emp_no");
   document.getElementById("app-view").hidden = true;
@@ -156,10 +170,14 @@ async function switchMode(mode) {
   document.getElementById("btn-mode-member").classList.toggle("active", mode === "member");
   document.getElementById("btn-mode-admin").classList.toggle("active", mode === "admin");
 
-  if (mode === "member") {
-    await loadMemberThemes();
-  } else {
-    await loadAdminBootstrap();
+  try {
+    if (mode === "member") {
+      await loadMemberThemes();
+    } else {
+      await loadAdminBootstrap();
+    }
+  } catch (err) {
+    showToast(err.message);
   }
 }
 
@@ -167,23 +185,7 @@ async function switchMode(mode) {
 // 2. 일반 회원: 활동 기록 조회 및 개인 활동 체크
 // =====================================================================
 async function loadMemberThemes() {
-  const [themes, myActs] = await Promise.all([
-    sbFetch("themes?select=thm_id,rgn_nm,cafe_nm,thm_nm,horr_yn,use_yn&order=rgn_nm.asc,cafe_nm.asc,thm_nm.asc"),
-    sbFetch(`activities?select=actv_id,thm_id,actv_ym,actv_type_cd&mbr_id=eq.${encodeURIComponent(state.user.mbr_id)}`),
-  ]);
-
-  const actMap = Object.fromEntries(myActs.map((a) => [a.thm_id, a]));
-  state.memberThemes = themes
-    .filter((t) => t.use_yn === "Y" || actMap[t.thm_id])
-    .map((t) => {
-      const act = actMap[t.thm_id];
-      return {
-        ...t,
-        actv_id: act ? act.actv_id : null,
-        actv_ym: act ? act.actv_ym : null,
-        actv_type_cd: act ? act.actv_type_cd : null,
-      };
-    });
+  state.memberThemes = (await sbAuthedRpc("fn_get_member_themes")) || [];
 
   const regionSelect = document.getElementById("member-region-filter");
   const prevRegion = regionSelect.value;
@@ -272,16 +274,17 @@ function renderMemberThemes() {
     .join("");
 }
 
-async function togglePersonalActivity(thmId, done) {
+async function togglePersonalActivity(thmId, done, btnEl) {
+  if (btnEl) btnEl.disabled = true;
   try {
-    await sbRpc("fn_toggle_personal", {
-      p_mbr_id: state.user.mbr_id,
+    await sbAuthedRpc("fn_toggle_personal", {
       p_thm_id: thmId,
       p_done: done,
     });
     await loadMemberThemes();
-    showToast(done ? "개인 활동으로 체크했습니다." : "개인 활동 체크를 해제했습니다.");
+    showToast(done ? "개인 체험으로 변경했습니다." : "미체험으로 변경했습니다.");
   } catch (err) {
+    if (btnEl) btnEl.disabled = false;
     showToast(err.message);
   }
 }
@@ -290,37 +293,13 @@ async function togglePersonalActivity(thmId, done) {
 // 3. 운영진: 전체 데이터 로드 및 3개 탭 렌더링
 // =====================================================================
 async function loadAdminBootstrap() {
-  const [members, themes, activities, rawSchedules, rawSchedMembers] = await Promise.all([
-    sbFetch("members?select=mbr_id,login_id,emp_no,mbr_nm,admin_yn,actv_yn&order=mbr_nm.asc"),
-    sbFetch("themes?select=thm_id,rgn_nm,cafe_nm,thm_nm,horr_yn,use_yn&order=use_yn.desc,rgn_nm.asc,cafe_nm.asc,thm_nm.asc"),
-    sbFetch("activities?select=actv_id,mbr_id,thm_id,schd_id,actv_ym,actv_type_cd&order=actv_ym.desc.nullslast,actv_id.desc"),
-    sbFetch("schedules?select=schd_id,actv_dt,thm_id,stat_cd,memo_txt&order=stat_cd.desc,actv_dt.desc,schd_id.desc"),
-    sbFetch("schedule_members?select=schd_id,mbr_id"),
-  ]);
-
-  const mbrMap = Object.fromEntries(members.map((m) => [m.mbr_id, m]));
-  const thmMap = Object.fromEntries(themes.map((t) => [t.thm_id, t]));
-  const schedMbrMap = {};
-  for (const sm of rawSchedMembers) {
-    const m = mbrMap[sm.mbr_id];
-    if (!m) continue;
-    (schedMbrMap[sm.schd_id] ||= []).push({ mbr_id: m.mbr_id, mbr_nm: m.mbr_nm });
-  }
-
-  const schedules = rawSchedules.map((s) => {
-    const t = thmMap[s.thm_id] || {};
-    const mList = (schedMbrMap[s.schd_id] || []).sort((a, b) => a.mbr_nm.localeCompare(b.mbr_nm, "ko"));
-    return {
-      ...s,
-      rgn_nm: t.rgn_nm || "",
-      cafe_nm: t.cafe_nm || "",
-      thm_nm: t.thm_nm || s.thm_id,
-      horr_yn: t.horr_yn || "N",
-      members: mList,
-    };
-  });
-
-  state.adminData = { members, themes, activities, schedules };
+  const data = await sbAuthedRpc("fn_admin_bootstrap");
+  state.adminData = {
+    members: data.members || [],
+    themes: data.themes || [],
+    activities: data.activities || [],
+    schedules: data.schedules || [],
+  };
   renderMatcherTab();
   renderSchedulesTab();
   renderMasterTab();
@@ -636,7 +615,7 @@ function startEditSchedule(schdId) {
     `모임 일정 수정 (${target.schd_id}${target.stat_cd === "DONE" ? " · 완료된 과거 모임" : ""})`;
   document.getElementById("sched-form-sub").textContent =
     target.stat_cd === "DONE"
-      ? "수정 저장 시 연결된 참여자 전원의 동호회 공식 기록(CLUB)도 함께 자동 업데이트됩니다."
+      ? "수정 저장 시 연결된 참여자 전원의 ESC 공식 기록도 함께 자동 업데이트됩니다."
       : "예정된 모임의 날짜, 테마, 참여 인원, 메모를 수정합니다.";
   document.getElementById("btn-submit-sched").textContent = "수정 저장";
   document.getElementById("btn-cancel-sched-edit").hidden = false;
@@ -797,7 +776,15 @@ function renderAdminRecords() {
   const thmMap = Object.fromEntries(themes.map((t) => [t.thm_id, `[${t.rgn_nm}] ${t.thm_nm}`]));
 
   const filterMbrId = document.getElementById("rec-filter-mbr").value;
-  const list = filterMbrId ? activities.filter((a) => a.mbr_id === filterMbrId) : activities.slice(0, 80);
+  const matched = filterMbrId ? activities.filter((a) => a.mbr_id === filterMbrId) : activities;
+  const list = filterMbrId ? matched : matched.slice(0, 80);
+
+  const hintEl = document.getElementById("rec-count-hint");
+  if (hintEl) {
+    hintEl.textContent = filterMbrId
+      ? `총 ${matched.length}건`
+      : `최근 ${list.length}건 / 전체 ${matched.length}건 표시`;
+  }
 
   document.getElementById("admin-record-tbody").innerHTML = list
     .map(
@@ -807,7 +794,7 @@ function renderAdminRecords() {
         <td>${escapeHtml(thmMap[a.thm_id] || a.thm_id)}</td>
         <td>
           <span class="badge ${a.actv_type_cd === "CLUB" ? "badge-club" : "badge-prsn"}">
-            ${a.actv_type_cd === "CLUB" ? "동호회" : "개인"}
+            ${a.actv_type_cd === "CLUB" ? "ESC" : "개인"}
           </span>
         </td>
         <td class="muted">${escapeHtml(a.actv_ym || "-")}</td>
@@ -833,7 +820,7 @@ const ADMIN_HELP = {
   schedules: `
     <strong>월별 모임 관리 사용법</strong>
     <ul>
-      <li><strong>모임 완료 자동 반영:</strong> 예정 모임의 <code>활동 완료</code>를 누르면 참여자 전원의 동호회 공식 기록(CLUB)에 자동 저장됩니다.</li>
+      <li><strong>모임 완료 자동 반영:</strong> 예정 모임의 <code>활동 완료</code>를 누르면 참여자 전원의 ESC 공식 기록에 자동 저장됩니다.</li>
       <li><strong>과거 기록 수정:</strong> 완료된 과거 모임도 <code>수정</code> 버튼으로 날짜·테마·참여자를 고치면 개인 기록까지 함께 동기화됩니다.</li>
       <li><strong>필터:</strong> 상태(예정/완료)와 연월별로 과거 모임 이력을 빠르게 찾아볼 수 있습니다.</li>
     </ul>
@@ -929,8 +916,8 @@ function bindEvents() {
 
   document.getElementById("member-theme-tbody").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-personal-toggle]");
-    if (!btn) return;
-    togglePersonalActivity(btn.dataset.personalToggle, btn.dataset.done === "true");
+    if (!btn || btn.disabled) return;
+    togglePersonalActivity(btn.dataset.personalToggle, btn.dataset.done === "true", btn);
   });
 
   document.querySelectorAll(".admin-tabs .tab-btn").forEach((btn) => {
@@ -1039,7 +1026,7 @@ function bindEvents() {
 
     try {
       if (state.editingSchdId) {
-        await sbRpc("fn_update_schedule", {
+        await sbAuthedRpc("fn_admin_update_schedule", {
           p_schd_id: state.editingSchdId,
           p_actv_dt: actv_dt,
           p_thm_id: thm_id,
@@ -1050,7 +1037,7 @@ function bindEvents() {
         await loadAdminBootstrap();
         showToast("모임 일정과 연결된 활동 기록을 수정했습니다.");
       } else {
-        await sbRpc("fn_create_schedule", {
+        await sbAuthedRpc("fn_admin_create_schedule", {
           p_actv_dt: actv_dt,
           p_thm_id: thm_id,
           p_mbr_ids: mbr_ids,
@@ -1074,11 +1061,11 @@ function bindEvents() {
 
     const completeBtn = e.target.closest("[data-complete-schd]");
     if (completeBtn) {
-      if (!confirm("이 모임을 완료 처리하고 참여자 전원의 동호회 공식 기록에 반영할까요?")) return;
+      if (!confirm("이 모임을 완료 처리하고 참여자 전원의 ESC 공식 기록에 반영할까요?")) return;
       try {
-        await sbRpc("fn_complete_schedule", { p_schd_id: completeBtn.dataset.completeSchd });
+        await sbAuthedRpc("fn_admin_complete_schedule", { p_schd_id: completeBtn.dataset.completeSchd });
         await loadAdminBootstrap();
-        showToast("모임 완료 및 동호회 기록 자동 반영이 완료되었습니다!");
+        showToast("모임 완료 및 ESC 기록 자동 반영이 완료되었습니다!");
       } catch (err) {
         showToast(err.message);
       }
@@ -1089,9 +1076,7 @@ function bindEvents() {
     if (delBtn) {
       if (!confirm("예정된 모임 일정을 삭제할까요?")) return;
       try {
-        await sbFetch(`schedules?schd_id=eq.${encodeURIComponent(delBtn.dataset.deleteSchd)}`, {
-          method: "DELETE",
-        });
+        await sbAuthedRpc("fn_admin_delete_schedule", { p_schd_id: delBtn.dataset.deleteSchd });
         await loadAdminBootstrap();
         showToast("모임 일정이 삭제되었습니다.");
       } catch (err) {
@@ -1109,9 +1094,9 @@ function bindEvents() {
   document.getElementById("add-member-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
-      await sbRpc("fn_add_member", {
-        p_login_id: document.getElementById("new-login-id").value.trim(),
-        p_emp_no: document.getElementById("new-emp-no").value.trim(),
+      await sbAuthedRpc("fn_admin_add_member", {
+        p_new_login_id: document.getElementById("new-login-id").value.trim(),
+        p_new_emp_no: document.getElementById("new-emp-no").value.trim(),
         p_mbr_nm: document.getElementById("new-mbr-nm").value.trim(),
         p_admin_yn: document.getElementById("new-admin-yn").checked ? "Y" : "N",
       });
@@ -1128,19 +1113,23 @@ function bindEvents() {
     if (!btn) return;
     const mbrId = btn.dataset.saveMember;
     const row = btn.closest("tr");
-    const loginId = row.querySelector('[data-field="login_id"]').value.trim().split("@")[0].trim().toLowerCase();
-    const payload = {
-      login_id: loginId,
-      emp_no: row.querySelector('[data-field="emp_no"]').value.trim(),
-      mbr_nm: row.querySelector('[data-field="mbr_nm"]').value.trim(),
-      admin_yn: row.querySelector('[data-field="admin_yn"]').value,
-      actv_yn: row.querySelector('[data-field="actv_yn"]').value,
-    };
+    const newLoginId = row.querySelector('[data-field="login_id"]').value.trim().split("@")[0].trim().toLowerCase();
+    const newEmpNo = row.querySelector('[data-field="emp_no"]').value.trim();
     try {
-      await sbFetch(`members?mbr_id=eq.${encodeURIComponent(mbrId)}`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
+      await sbAuthedRpc("fn_admin_update_member", {
+        p_mbr_id: mbrId,
+        p_new_login_id: newLoginId,
+        p_new_emp_no: newEmpNo,
+        p_mbr_nm: row.querySelector('[data-field="mbr_nm"]').value.trim(),
+        p_admin_yn: row.querySelector('[data-field="admin_yn"]').value,
+        p_actv_yn: row.querySelector('[data-field="actv_yn"]').value,
       });
+      // 운영진 본인의 아이디/사번을 바꾼 경우 현재 세션 자격증명도 즉시 갱신
+      if (state.user && state.user.mbr_id === mbrId) {
+        state.credentials = { loginId: newLoginId, empNo: newEmpNo };
+        localStorage.setItem("esc_login_id", newLoginId);
+        localStorage.setItem("esc_emp_no", newEmpNo);
+      }
       await loadAdminBootstrap();
       showToast("회원 정보를 저장했습니다.");
     } catch (err) {
@@ -1157,7 +1146,7 @@ function bindEvents() {
   document.getElementById("add-theme-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
-      await sbRpc("fn_add_theme", {
+      await sbAuthedRpc("fn_admin_add_theme", {
         p_rgn_nm: document.getElementById("new-rgn-nm").value.trim(),
         p_cafe_nm: document.getElementById("new-cafe-nm").value.trim(),
         p_thm_nm: document.getElementById("new-thm-nm").value.trim(),
@@ -1176,21 +1165,20 @@ function bindEvents() {
     if (!saveBtn) return;
     const thmId = saveBtn.dataset.saveTheme;
     const row = saveBtn.closest("tr");
-    const payload = {
-      rgn_nm: row.querySelector('[data-field="rgn_nm"]').value,
-      cafe_nm: row.querySelector('[data-field="cafe_nm"]').value.trim(),
-      thm_nm: row.querySelector('[data-field="thm_nm"]').value.trim(),
-      horr_yn: row.querySelector('[data-field="horr_yn"]').value,
-      use_yn: row.querySelector('[data-field="use_yn"]').value,
-    };
-    if (!payload.cafe_nm || !payload.thm_nm) {
+    const cafeNm = row.querySelector('[data-field="cafe_nm"]').value.trim();
+    const thmNm = row.querySelector('[data-field="thm_nm"]').value.trim();
+    if (!cafeNm || !thmNm) {
       showToast("카페명과 테마명을 입력해 주세요.");
       return;
     }
     try {
-      await sbFetch(`themes?thm_id=eq.${encodeURIComponent(thmId)}`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
+      await sbAuthedRpc("fn_admin_update_theme", {
+        p_thm_id: thmId,
+        p_rgn_nm: row.querySelector('[data-field="rgn_nm"]').value,
+        p_cafe_nm: cafeNm,
+        p_thm_nm: thmNm,
+        p_horr_yn: row.querySelector('[data-field="horr_yn"]').value,
+        p_use_yn: row.querySelector('[data-field="use_yn"]').value,
       });
       await loadAdminBootstrap();
       showToast("테마 정보를 저장했습니다.");
@@ -1199,18 +1187,36 @@ function bindEvents() {
     }
   });
 
-  // 탭 3-3: 활동 기록 보정
+  // 탭 3-3: 활동 기록 보정 (ESC 선택 시 연월 필수, 개인 선택 시 연월 비활성화)
+  const recTypeEl = document.getElementById("rec-type-cd");
+  const recYmEl = document.getElementById("rec-ym");
+  const syncRecYmState = () => {
+    const isPersonal = recTypeEl.value === "PRSN";
+    recYmEl.disabled = isPersonal;
+    recYmEl.required = !isPersonal;
+    if (isPersonal) recYmEl.value = "";
+  };
+  recTypeEl.addEventListener("change", syncRecYmState);
+  syncRecYmState();
+
   document.getElementById("add-record-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const typeCd = recTypeEl.value;
+    const ymVal = recYmEl.value.trim();
+    if (typeCd === "CLUB" && !ymVal) {
+      showToast("ESC 공식 기록은 활동 연월을 입력해 주세요.");
+      recYmEl.focus();
+      return;
+    }
     try {
-      await sbRpc("fn_upsert_activity", {
+      await sbAuthedRpc("fn_admin_upsert_activity", {
         p_mbr_id: document.getElementById("rec-mbr-id").value,
         p_thm_id: document.getElementById("rec-thm-id").value,
-        p_actv_type_cd: document.getElementById("rec-type-cd").value,
-        p_actv_ym: document.getElementById("rec-ym").value || null,
+        p_actv_type_cd: typeCd,
+        p_actv_ym: typeCd === "PRSN" ? null : ymVal,
       });
       await loadAdminBootstrap();
-      showToast("활동 기록을 저장했습니다.");
+      showToast("활동 기록과 연결된 모임 일정을 반영했습니다.");
     } catch (err) {
       showToast(err.message);
     }
@@ -1223,7 +1229,7 @@ function bindEvents() {
     if (!btn) return;
     if (!confirm("이 활동 기록을 삭제할까요? (연결된 모임 참여자에서도 함께 제외됩니다)")) return;
     try {
-      await sbRpc("fn_delete_activity", { p_actv_id: btn.dataset.deleteActv });
+      await sbAuthedRpc("fn_admin_delete_activity", { p_actv_id: btn.dataset.deleteActv });
       await loadAdminBootstrap();
       showToast("활동 기록과 연결된 모임 이력을 정리했습니다.");
     } catch (err) {
@@ -1238,5 +1244,5 @@ updateAdminHelp("matcher");
 const savedLoginId = localStorage.getItem("esc_login_id");
 const savedEmpNo = localStorage.getItem("esc_emp_no");
 if (savedLoginId && savedEmpNo) {
-  loginWithCredentials(savedLoginId, savedEmpNo);
+  loginWithCredentials(savedLoginId, savedEmpNo, true);
 }
