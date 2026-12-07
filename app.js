@@ -263,8 +263,8 @@ function renderMemberThemes() {
       return `
         <tr>
           <td class="col-status">${statusCell}</td>
-          <td>${escapeHtml(t.rgn_nm)}</td>
-          <td>${escapeHtml(t.cafe_nm)}</td>
+          <td class="col-fit">${escapeHtml(t.rgn_nm)}</td>
+          <td class="col-fit">${escapeHtml(t.cafe_nm)}</td>
           <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
         </tr>
       `;
@@ -409,8 +409,8 @@ function renderMatcherResults() {
     .map(
       (t) => `
       <tr>
-        <td>${escapeHtml(t.rgn_nm)}</td>
-        <td>${escapeHtml(t.cafe_nm)}</td>
+        <td class="col-fit">${escapeHtml(t.rgn_nm)}</td>
+        <td class="col-fit">${escapeHtml(t.cafe_nm)}</td>
         <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
         <td class="col-action">
           <button type="button" class="btn btn-outline btn-sm" data-quick-schedule="${t.thm_id}">
