@@ -1,0 +1,998 @@
+/**
+ * ESC 방탈출 동호회 활동·모임 관리 클라이언트 스크립트 (Supabase + GitHub Pages 버전)
+ *
+ * 외부 CDN 의존성 없이 브라우저 기본 fetch로 Supabase REST API 및 RPC를 직접 호출합니다.
+ */
+
+const state = {
+  user: null,
+  mode: "member",
+  memberThemes: [],
+  memberFilter: "ALL",
+
+  adminData: {
+    members: [],
+    themes: [],
+    activities: [],
+    schedules: [],
+  },
+  matcherSelectedMbrIds: new Set(),
+  schedSelectedMbrIds: new Set(),
+  editingSchdId: null,
+};
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function horrorBadge(horrYn) {
+  return horrYn === "Y" ? '<span class="badge badge-horror">공포</span>' : "";
+}
+
+// =====================================================================
+// Supabase REST / RPC 호출 도우미
+// =====================================================================
+function getSupabaseConfig() {
+  const cfg = window.ESC_CONFIG || {};
+  const url = String(cfg.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  const key = String(cfg.SUPABASE_ANON_KEY || "").trim();
+  if (!url || !key) {
+    throw new Error("Supabase 연결 정보(site/config.js)가 아직 설정되지 않았습니다.");
+  }
+  return { url, key };
+}
+
+async function sbFetch(path, options = {}) {
+  const { url, key } = getSupabaseConfig();
+  const headers = {
+    apikey: key,
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+  // 기존 JWT 형식(eyJ...) anon 키인 경우에만 Authorization Bearer 헤더를 추가합니다.
+  if (key.startsWith("eyJ")) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+
+  const res = await fetch(`${url}/rest/v1/${path}`, {
+    ...options,
+    headers,
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    const msg = (data && (data.message || data.error_description || data.hint)) || "요청 처리 중 오류가 발생했습니다.";
+    throw new Error(msg);
+  }
+  return data;
+}
+
+async function sbRpc(fnName, params = {}) {
+  return sbFetch(`rpc/${fnName}`, {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}
+
+// 하단 토스트 메시지 표시
+let toastTimer = null;
+function showToast(message) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.hidden = true;
+  }, 2400);
+}
+
+// =====================================================================
+// 1. 로그인 / 로그아웃 / 모드 전환
+// =====================================================================
+async function loginWithCredentials(loginId, empNo) {
+  const errEl = document.getElementById("login-error");
+  errEl.hidden = true;
+
+  try {
+    const rows = await sbRpc("fn_login", {
+      p_login_id: loginId,
+      p_emp_no: empNo,
+    });
+    if (!rows || rows.length === 0) {
+      throw new Error("아이디 또는 비밀번호(사번)가 일치하지 않습니다.");
+    }
+    const member = rows[0];
+    if (member.actv_yn !== "Y") {
+      throw new Error("비활성화된 회원입니다. 운영진에게 문의해 주세요.");
+    }
+
+    state.user = member;
+    localStorage.setItem("esc_login_id", member.login_id);
+    localStorage.setItem("esc_emp_no", member.emp_no);
+
+    document.getElementById("login-view").hidden = true;
+    document.getElementById("app-view").hidden = false;
+
+    const roleText = member.admin_yn === "Y" ? " · 운영진" : "";
+    document.getElementById("user-badge").textContent =
+      `${member.mbr_nm} (${member.login_id}${roleText})`;
+
+    const isAdmin = member.admin_yn === "Y";
+    document.getElementById("btn-mode-member").hidden = !isAdmin;
+    document.getElementById("btn-mode-admin").hidden = !isAdmin;
+
+    await switchMode("member");
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.hidden = false;
+  }
+}
+
+function logout() {
+  state.user = null;
+  localStorage.removeItem("esc_login_id");
+  localStorage.removeItem("esc_emp_no");
+  document.getElementById("app-view").hidden = true;
+  document.getElementById("login-view").hidden = false;
+  document.getElementById("login-id-input").value = "";
+  document.getElementById("emp-no-input").value = "";
+  document.getElementById("login-id-input").focus();
+}
+
+async function switchMode(mode) {
+  state.mode = mode;
+  document.getElementById("member-view").hidden = mode !== "member";
+  document.getElementById("admin-view").hidden = mode !== "admin";
+  document.getElementById("btn-mode-member").classList.toggle("active", mode === "member");
+  document.getElementById("btn-mode-admin").classList.toggle("active", mode === "admin");
+
+  if (mode === "member") {
+    await loadMemberThemes();
+  } else {
+    await loadAdminBootstrap();
+  }
+}
+
+// =====================================================================
+// 2. 일반 회원: 내 테마 기록 조회 및 개인 활동 체크
+// =====================================================================
+async function loadMemberThemes() {
+  const [themes, myActs] = await Promise.all([
+    sbFetch("themes?select=thm_id,rgn_nm,cafe_nm,thm_nm,horr_yn,use_yn&order=rgn_nm.asc,cafe_nm.asc,thm_nm.asc"),
+    sbFetch(`activities?select=actv_id,thm_id,actv_ym,actv_type_cd&mbr_id=eq.${encodeURIComponent(state.user.mbr_id)}`),
+  ]);
+
+  const actMap = Object.fromEntries(myActs.map((a) => [a.thm_id, a]));
+  state.memberThemes = themes
+    .filter((t) => t.use_yn === "Y" || actMap[t.thm_id])
+    .map((t) => {
+      const act = actMap[t.thm_id];
+      return {
+        ...t,
+        actv_id: act ? act.actv_id : null,
+        actv_ym: act ? act.actv_ym : null,
+        actv_type_cd: act ? act.actv_type_cd : null,
+      };
+    });
+
+  const regionSelect = document.getElementById("member-region-filter");
+  const prevRegion = regionSelect.value;
+  const regions = [...new Set(state.memberThemes.map((t) => t.rgn_nm))].sort();
+  regionSelect.innerHTML =
+    '<option value="">전체 지역</option>' +
+    regions.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join("");
+  regionSelect.value = prevRegion;
+
+  renderMemberThemes();
+}
+
+function renderMemberThemes() {
+  const all = state.memberThemes;
+  const clubCnt = all.filter((t) => t.actv_type_cd === "CLUB").length;
+  const prsnCnt = all.filter((t) => t.actv_type_cd === "PRSN").length;
+  const todoCnt = all.length - clubCnt - prsnCnt;
+
+  document.getElementById("member-summary").innerHTML = `
+    <span class="pill">전체 <strong>${all.length}</strong></span>
+    <span class="pill">안 한 테마 <strong>${todoCnt}</strong></span>
+    <span class="pill">동호회 <strong>${clubCnt}</strong></span>
+    <span class="pill">개인 <strong>${prsnCnt}</strong></span>
+  `;
+
+  const region = document.getElementById("member-region-filter").value;
+  const excludeHorror = document.getElementById("member-exclude-horror").checked;
+  const keyword = document.getElementById("member-search").value.trim().toLowerCase();
+
+  const filtered = all.filter((t) => {
+    if (state.memberFilter === "TODO" && t.actv_type_cd) return false;
+    if (state.memberFilter === "CLUB" && t.actv_type_cd !== "CLUB") return false;
+    if (state.memberFilter === "PRSN" && t.actv_type_cd !== "PRSN") return false;
+    if (excludeHorror && t.horr_yn === "Y") return false;
+    if (region && t.rgn_nm !== region) return false;
+    if (keyword) {
+      const hay = `${t.rgn_nm} ${t.cafe_nm} ${t.thm_nm}`.toLowerCase();
+      if (!hay.includes(keyword)) return false;
+    }
+    return true;
+  });
+
+  const tbody = document.getElementById("member-theme-tbody");
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">조건에 맞는 테마가 없습니다.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((t) => {
+      let statusBadge = `<span class="badge badge-todo">미체험</span>`;
+      let actionHtml = `
+        <button type="button" class="btn btn-outline btn-sm" data-personal-toggle="${t.thm_id}" data-done="true">
+          개인 완료 체크
+        </button>
+      `;
+
+      if (t.actv_type_cd === "CLUB") {
+        const ymLabel = t.actv_ym ? `${escapeHtml(t.actv_ym)} 동호회` : "동호회";
+        statusBadge = `<span class="badge badge-club">${ymLabel}</span>`;
+        actionHtml = `<span class="lock-hint">🔒 수정 불가</span>`;
+      } else if (t.actv_type_cd === "PRSN") {
+        statusBadge = `<span class="badge badge-prsn">개인 활동</span>`;
+        actionHtml = `
+          <button type="button" class="btn btn-danger btn-sm" data-personal-toggle="${t.thm_id}" data-done="false">
+            체크 해제
+          </button>
+        `;
+      }
+
+      return `
+        <tr>
+          <td>${escapeHtml(t.rgn_nm)}</td>
+          <td>${escapeHtml(t.cafe_nm)}</td>
+          <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
+          <td>${statusBadge}</td>
+          <td class="col-action">${actionHtml}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function togglePersonalActivity(thmId, done) {
+  try {
+    await sbRpc("fn_toggle_personal", {
+      p_mbr_id: state.user.mbr_id,
+      p_thm_id: thmId,
+      p_done: done,
+    });
+    await loadMemberThemes();
+    showToast(done ? "개인 활동으로 체크했습니다." : "개인 활동 체크를 해제했습니다.");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// =====================================================================
+// 3. 운영진: 전체 데이터 로드 및 3개 탭 렌더링
+// =====================================================================
+async function loadAdminBootstrap() {
+  const [members, themes, activities, rawSchedules, rawSchedMembers] = await Promise.all([
+    sbFetch("members?select=mbr_id,login_id,emp_no,mbr_nm,admin_yn,actv_yn&order=mbr_nm.asc"),
+    sbFetch("themes?select=thm_id,rgn_nm,cafe_nm,thm_nm,horr_yn,use_yn&order=use_yn.desc,rgn_nm.asc,cafe_nm.asc,thm_nm.asc"),
+    sbFetch("activities?select=actv_id,mbr_id,thm_id,schd_id,actv_ym,actv_type_cd&order=actv_ym.desc.nullslast,actv_id.desc"),
+    sbFetch("schedules?select=schd_id,actv_dt,thm_id,stat_cd,memo_txt&order=stat_cd.desc,actv_dt.desc,schd_id.desc"),
+    sbFetch("schedule_members?select=schd_id,mbr_id"),
+  ]);
+
+  const mbrMap = Object.fromEntries(members.map((m) => [m.mbr_id, m]));
+  const thmMap = Object.fromEntries(themes.map((t) => [t.thm_id, t]));
+  const schedMbrMap = {};
+  for (const sm of rawSchedMembers) {
+    const m = mbrMap[sm.mbr_id];
+    if (!m) continue;
+    (schedMbrMap[sm.schd_id] ||= []).push({ mbr_id: m.mbr_id, mbr_nm: m.mbr_nm });
+  }
+
+  const schedules = rawSchedules.map((s) => {
+    const t = thmMap[s.thm_id] || {};
+    const mList = (schedMbrMap[s.schd_id] || []).sort((a, b) => a.mbr_nm.localeCompare(b.mbr_nm, "ko"));
+    return {
+      ...s,
+      rgn_nm: t.rgn_nm || "",
+      cafe_nm: t.cafe_nm || "",
+      thm_nm: t.thm_nm || s.thm_id,
+      horr_yn: t.horr_yn || "N",
+      members: mList,
+    };
+  });
+
+  state.adminData = { members, themes, activities, schedules };
+  renderMatcherTab();
+  renderSchedulesTab();
+  renderMasterTab();
+}
+
+// ---------------- 탭 1: 모임 테마 찾기 ----------------
+function getUnplayedThemesForSelected() {
+  const { themes, activities } = state.adminData;
+  const selectedIds = state.matcherSelectedMbrIds;
+  if (selectedIds.size === 0) return [];
+
+  const playedThemeIds = new Set();
+  for (const act of activities) {
+    if (selectedIds.has(act.mbr_id)) {
+      playedThemeIds.add(act.thm_id);
+    }
+  }
+
+  const region = document.getElementById("matcher-region-filter").value;
+  const excludeHorror = document.getElementById("matcher-exclude-horror").checked;
+  return themes.filter((t) => {
+    if (t.use_yn !== "Y") return false;
+    if (excludeHorror && t.horr_yn === "Y") return false;
+    if (playedThemeIds.has(t.thm_id)) return false;
+    if (region && t.rgn_nm !== region) return false;
+    return true;
+  });
+}
+
+function renderMatcherTab() {
+  const activeMembers = state.adminData.members.filter((m) => m.actv_yn === "Y");
+
+  document.getElementById("matcher-member-chips").innerHTML = activeMembers
+    .map((m) => {
+      const selected = state.matcherSelectedMbrIds.has(m.mbr_id) ? "selected" : "";
+      return `
+        <button type="button" class="chip ${selected}" data-matcher-mbr="${m.mbr_id}">
+          ${escapeHtml(m.mbr_nm)}
+        </button>
+      `;
+    })
+    .join("");
+
+  const regionSelect = document.getElementById("matcher-region-filter");
+  const prevRegion = regionSelect.value;
+  const regions = [
+    ...new Set(state.adminData.themes.filter((t) => t.use_yn === "Y").map((t) => t.rgn_nm)),
+  ].sort();
+  regionSelect.innerHTML =
+    '<option value="">전체 지역</option>' +
+    regions.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join("");
+  regionSelect.value = prevRegion;
+
+  renderMatcherResults();
+}
+
+function renderMatcherResults() {
+  const selectedNames = state.adminData.members
+    .filter((m) => state.matcherSelectedMbrIds.has(m.mbr_id))
+    .map((m) => m.mbr_nm);
+
+  const candidates = getUnplayedThemesForSelected();
+  const titleEl = document.getElementById("matcher-result-title");
+  const subEl = document.getElementById("matcher-result-sub");
+  const copyBtn = document.getElementById("btn-copy-kakao");
+  const tbody = document.getElementById("matcher-result-tbody");
+
+  if (selectedNames.length === 0) {
+    titleEl.textContent = "전원 미체험 테마";
+    subEl.textContent = "위에서 참여 인원을 1명 이상 선택해 주세요.";
+    copyBtn.disabled = true;
+    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">참여 인원을 선택하면 추천 테마가 바로 표시됩니다.</td></tr>`;
+    return;
+  }
+
+  titleEl.textContent = `전원 미체험 테마 (${candidates.length}개)`;
+  subEl.textContent = `선택 인원(${selectedNames.length}명): ${selectedNames.join(", ")}`;
+  copyBtn.disabled = candidates.length === 0;
+
+  if (candidates.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">선택한 인원 모두가 안 해본 테마가 없습니다.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = candidates
+    .map(
+      (t) => `
+      <tr>
+        <td>${escapeHtml(t.rgn_nm)}</td>
+        <td>${escapeHtml(t.cafe_nm)}</td>
+        <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
+        <td class="col-action">
+          <button type="button" class="btn btn-outline btn-sm" data-quick-schedule="${t.thm_id}">
+            이 테마로 모임 등록 →
+          </button>
+        </td>
+      </tr>
+    `
+    )
+    .join("");
+}
+
+async function copyKakaoCandidates() {
+  const selectedNames = state.adminData.members
+    .filter((m) => state.matcherSelectedMbrIds.has(m.mbr_id))
+    .map((m) => m.mbr_nm);
+  const candidates = getUnplayedThemesForSelected();
+  if (!candidates.length) return;
+
+  const excludeHorror = document.getElementById("matcher-exclude-horror").checked;
+  const lines = [
+    `[ESC 방탈출 모임 후보 테마 (${candidates.length}개${excludeHorror ? " · 공포 제외" : ""})]`,
+    `참여 인원: ${selectedNames.join(", ")}`,
+    "",
+    ...candidates.map((t) => {
+      const tag = t.horr_yn === "Y" ? " [공포]" : "";
+      return `- [${t.rgn_nm}] ${t.cafe_nm} - ${t.thm_nm}${tag}`;
+    }),
+  ];
+
+  try {
+    await navigator.clipboard.writeText(lines.join("\n"));
+    showToast("카톡 공유용 테마 리스트를 복사했습니다!");
+  } catch {
+    showToast("클립보드 복사에 실패했습니다. 브라우저 권한을 확인해 주세요.");
+  }
+}
+
+// ---------------- 탭 2: 월별 모임 일정 관리 ----------------
+function renderSchedulesTab() {
+  const activeThemes = state.adminData.themes.filter((t) => t.use_yn === "Y");
+  const activeMembers = state.adminData.members.filter((m) => m.actv_yn === "Y");
+
+  const themeSelect = document.getElementById("sched-theme");
+  const prevTheme = themeSelect.value;
+  themeSelect.innerHTML =
+    '<option value="">테마 선택</option>' +
+    activeThemes
+      .map(
+        (t) =>
+          `<option value="${t.thm_id}">[${escapeHtml(t.rgn_nm)}] ${escapeHtml(t.cafe_nm)} - ${escapeHtml(t.thm_nm)}</option>`
+      )
+      .join("");
+  if (prevTheme) themeSelect.value = prevTheme;
+
+  document.getElementById("sched-member-chips").innerHTML = activeMembers
+    .map((m) => {
+      const selected = state.schedSelectedMbrIds.has(m.mbr_id) ? "selected" : "";
+      return `
+        <button type="button" class="chip ${selected}" data-sched-mbr="${m.mbr_id}">
+          ${escapeHtml(m.mbr_nm)}
+        </button>
+      `;
+    })
+    .join("");
+
+  const ymSelect = document.getElementById("sched-filter-ym");
+  const prevYm = ymSelect.value;
+  const yms = [...new Set(state.adminData.schedules.map((s) => s.actv_dt.slice(0, 7)))].sort().reverse();
+  ymSelect.innerHTML =
+    '<option value="">전체 기간</option>' +
+    yms.map((ym) => `<option value="${escapeHtml(ym)}">${escapeHtml(ym)}</option>`).join("");
+  ymSelect.value = prevYm;
+
+  renderScheduleList();
+}
+
+function renderScheduleList() {
+  const listEl = document.getElementById("schedule-list");
+  const titleEl = document.getElementById("schedule-list-title");
+  const filterStat = document.getElementById("sched-filter-stat").value;
+  const filterYm = document.getElementById("sched-filter-ym").value;
+
+  const schedules = state.adminData.schedules.filter((s) => {
+    if (filterStat && s.stat_cd !== filterStat) return false;
+    if (filterYm && !s.actv_dt.startsWith(filterYm)) return false;
+    return true;
+  });
+
+  titleEl.textContent = `등록된 모임 일정 (${schedules.length}건)`;
+
+  if (!schedules.length) {
+    listEl.innerHTML = `<p class="muted">조건에 맞는 모임 일정이 없습니다.</p>`;
+    return;
+  }
+
+  listEl.innerHTML = schedules
+    .map((s) => {
+      const memberNames = s.members.map((m) => m.mbr_nm).join(", ");
+      const isPlan = s.stat_cd === "PLAN";
+      const badge = isPlan
+        ? `<span class="badge badge-plan">예정</span>`
+        : `<span class="badge badge-club">활동 완료</span>`;
+
+      const actions = isPlan
+        ? `
+          <button type="button" class="btn btn-outline btn-sm" data-edit-schd="${s.schd_id}">수정</button>
+          <button type="button" class="btn btn-success btn-sm" data-complete-schd="${s.schd_id}">
+            활동 완료 (기록 자동 반영)
+          </button>
+          <button type="button" class="btn btn-danger btn-sm" data-delete-schd="${s.schd_id}">삭제</button>
+        `
+        : `
+          <button type="button" class="btn btn-outline btn-sm" data-edit-schd="${s.schd_id}">수정</button>
+          <span class="lock-hint">동호회 기록 반영됨</span>
+        `;
+
+      return `
+        <div class="schedule-item">
+          <div class="schedule-meta">
+            <div class="schedule-title">
+              ${badge}
+              <span>${escapeHtml(s.actv_dt)}</span>
+              <span>[${escapeHtml(s.rgn_nm)}] ${escapeHtml(s.cafe_nm)} - ${escapeHtml(s.thm_nm)}${horrorBadge(s.horr_yn)}</span>
+            </div>
+            <div class="muted">참여(${s.members.length}명): ${escapeHtml(memberNames)}</div>
+            ${s.memo_txt ? `<div class="muted">메모: ${escapeHtml(s.memo_txt)}</div>` : ""}
+          </div>
+          <div class="schedule-actions">${actions}</div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function startEditSchedule(schdId) {
+  const target = state.adminData.schedules.find((s) => s.schd_id === schdId);
+  if (!target) return;
+
+  state.editingSchdId = schdId;
+  document.getElementById("sched-form-title").textContent =
+    `모임 일정 수정 (${target.schd_id}${target.stat_cd === "DONE" ? " · 완료된 과거 모임" : ""})`;
+  document.getElementById("sched-form-sub").textContent =
+    target.stat_cd === "DONE"
+      ? "수정 저장 시 연결된 참여자 전원의 동호회 공식 기록(CLUB)도 함께 자동 업데이트됩니다."
+      : "예정된 모임의 날짜, 테마, 참여 인원, 메모를 수정합니다.";
+  document.getElementById("btn-submit-sched").textContent = "수정 저장";
+  document.getElementById("btn-cancel-sched-edit").hidden = false;
+
+  document.getElementById("sched-date").value = target.actv_dt;
+  document.getElementById("sched-theme").value = target.thm_id;
+  document.getElementById("sched-memo").value = target.memo_txt || "";
+  state.schedSelectedMbrIds = new Set(target.members.map((m) => m.mbr_id));
+  renderSchedulesTab();
+
+  document.getElementById("schedule-form-card").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function resetScheduleForm() {
+  state.editingSchdId = null;
+  document.getElementById("sched-form-title").textContent = "새 모임 일정 등록";
+  document.getElementById("sched-form-sub").textContent =
+    "모임 완료 버튼을 누르면 참여자 전원의 동호회 공식 기록으로 자동 반영됩니다.";
+  document.getElementById("btn-submit-sched").textContent = "모임 일정 등록";
+  document.getElementById("btn-cancel-sched-edit").hidden = true;
+  document.getElementById("schedule-form").reset();
+  state.schedSelectedMbrIds.clear();
+  renderSchedulesTab();
+}
+
+// ---------------- 탭 3: 회원 · 테마 · 기록 관리 ----------------
+function renderMasterTab() {
+  const { members, themes } = state.adminData;
+
+  document.getElementById("admin-member-tbody").innerHTML = members
+    .map(
+      (m) => `
+      <tr data-member-row="${m.mbr_id}">
+        <td class="muted">${escapeHtml(m.mbr_id)}</td>
+        <td><input type="text" class="table-input" data-field="login_id" value="${escapeHtml(m.login_id)}" /></td>
+        <td><input type="text" class="table-input" data-field="emp_no" value="${escapeHtml(m.emp_no)}" /></td>
+        <td><input type="text" class="table-input" data-field="mbr_nm" value="${escapeHtml(m.mbr_nm)}" /></td>
+        <td>
+          <select data-field="admin_yn">
+            <option value="N" ${m.admin_yn === "N" ? "selected" : ""}>일반</option>
+            <option value="Y" ${m.admin_yn === "Y" ? "selected" : ""}>운영진</option>
+          </select>
+        </td>
+        <td>
+          <select data-field="actv_yn">
+            <option value="Y" ${m.actv_yn === "Y" ? "selected" : ""}>활동중</option>
+            <option value="N" ${m.actv_yn === "N" ? "selected" : ""}>비활성</option>
+          </select>
+        </td>
+        <td class="col-action">
+          <button type="button" class="btn btn-outline btn-sm" data-save-member="${m.mbr_id}">저장</button>
+        </td>
+      </tr>
+    `
+    )
+    .join("");
+
+  document.getElementById("admin-theme-tbody").innerHTML = themes
+    .map(
+      (t) => `
+      <tr>
+        <td class="muted">${escapeHtml(t.thm_id)}</td>
+        <td>${escapeHtml(t.rgn_nm)}</td>
+        <td>${escapeHtml(t.cafe_nm)}</td>
+        <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
+        <td>
+          <button
+            type="button"
+            class="btn btn-sm ${t.horr_yn === "Y" ? "btn-danger" : "btn-outline"}"
+            data-toggle-horror="${t.thm_id}"
+            data-next-horror="${t.horr_yn === "Y" ? "N" : "Y"}"
+          >
+            ${t.horr_yn === "Y" ? "공포" : "일반"}
+          </button>
+        </td>
+        <td>
+          <button
+            type="button"
+            class="btn btn-sm ${t.use_yn === "Y" ? "btn-success" : "btn-outline"}"
+            data-toggle-theme="${t.thm_id}"
+            data-next-use="${t.use_yn === "Y" ? "N" : "Y"}"
+          >
+            ${t.use_yn === "Y" ? "노출중" : "숨김(종료)"}
+          </button>
+        </td>
+      </tr>
+    `
+    )
+    .join("");
+
+  const mbrOptions = members
+    .map((m) => `<option value="${m.mbr_id}">${escapeHtml(m.mbr_nm)} (${escapeHtml(m.login_id)})</option>`)
+    .join("");
+  document.getElementById("rec-mbr-id").innerHTML = mbrOptions;
+
+  const filterSelect = document.getElementById("rec-filter-mbr");
+  const prevFilterMbr = filterSelect.value;
+  filterSelect.innerHTML = '<option value="">전체 회원 보기</option>' + mbrOptions;
+  filterSelect.value = prevFilterMbr;
+
+  document.getElementById("rec-thm-id").innerHTML = themes
+    .map(
+      (t) =>
+        `<option value="${t.thm_id}">[${escapeHtml(t.rgn_nm)}] ${escapeHtml(t.cafe_nm)} - ${escapeHtml(t.thm_nm)}</option>`
+    )
+    .join("");
+
+  renderAdminRecords();
+}
+
+function renderAdminRecords() {
+  const { members, themes, activities } = state.adminData;
+  const mbrMap = Object.fromEntries(members.map((m) => [m.mbr_id, m.mbr_nm]));
+  const thmMap = Object.fromEntries(themes.map((t) => [t.thm_id, `[${t.rgn_nm}] ${t.thm_nm}`]));
+
+  const filterMbrId = document.getElementById("rec-filter-mbr").value;
+  const list = filterMbrId ? activities.filter((a) => a.mbr_id === filterMbrId) : activities.slice(0, 80);
+
+  document.getElementById("admin-record-tbody").innerHTML = list
+    .map(
+      (a) => `
+      <tr>
+        <td>${escapeHtml(mbrMap[a.mbr_id] || a.mbr_id)}</td>
+        <td>${escapeHtml(thmMap[a.thm_id] || a.thm_id)}</td>
+        <td>
+          <span class="badge ${a.actv_type_cd === "CLUB" ? "badge-club" : "badge-prsn"}">
+            ${a.actv_type_cd === "CLUB" ? "동호회" : "개인"}
+          </span>
+        </td>
+        <td class="muted">${escapeHtml(a.actv_ym || "-")}</td>
+        <td class="col-action">
+          <button type="button" class="btn btn-danger btn-sm" data-delete-actv="${a.actv_id}">삭제</button>
+        </td>
+      </tr>
+    `
+    )
+    .join("");
+}
+
+function switchAdminTab(tabName) {
+  document.querySelectorAll(".admin-tabs .tab-btn").forEach((btn) => {
+    const active = btn.dataset.tab === tabName;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.hidden = panel.id !== `tab-${tabName}`;
+  });
+}
+
+// =====================================================================
+// 4. 이벤트 바인딩 및 초기화
+// =====================================================================
+function bindEvents() {
+  document.getElementById("login-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const loginId = document.getElementById("login-id-input").value.trim();
+    const empNo = document.getElementById("emp-no-input").value.trim();
+    if (loginId && empNo) loginWithCredentials(loginId, empNo);
+  });
+
+  document.getElementById("btn-mode-member").addEventListener("click", () => switchMode("member"));
+  document.getElementById("btn-mode-admin").addEventListener("click", () => switchMode("admin"));
+  document.getElementById("btn-logout").addEventListener("click", logout);
+
+  document.querySelectorAll("#member-view .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#member-view .seg-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.memberFilter = btn.dataset.filter;
+      renderMemberThemes();
+    });
+  });
+  document.getElementById("member-exclude-horror").addEventListener("change", renderMemberThemes);
+  document.getElementById("member-region-filter").addEventListener("change", renderMemberThemes);
+  document.getElementById("member-search").addEventListener("input", renderMemberThemes);
+
+  document.getElementById("member-theme-tbody").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-personal-toggle]");
+    if (!btn) return;
+    togglePersonalActivity(btn.dataset.personalToggle, btn.dataset.done === "true");
+  });
+
+  document.querySelectorAll(".admin-tabs .tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchAdminTab(btn.dataset.tab));
+  });
+
+  document.querySelectorAll("#tab-master .subtabs .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#tab-master .subtabs .seg-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const target = btn.dataset.subtab;
+      ["members", "themes", "records"].forEach((name) => {
+        document.getElementById(`subtab-${name}`).hidden = name !== target;
+      });
+    });
+  });
+
+  // 탭 1: 모임 테마 찾기
+  document.getElementById("matcher-member-chips").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-matcher-mbr]");
+    if (!chip) return;
+    const id = chip.dataset.matcherMbr;
+    if (state.matcherSelectedMbrIds.has(id)) state.matcherSelectedMbrIds.delete(id);
+    else state.matcherSelectedMbrIds.add(id);
+    renderMatcherTab();
+  });
+
+  document.getElementById("btn-clear-matcher").addEventListener("click", () => {
+    state.matcherSelectedMbrIds.clear();
+    renderMatcherTab();
+  });
+  document.getElementById("matcher-exclude-horror").addEventListener("change", renderMatcherResults);
+  document.getElementById("matcher-region-filter").addEventListener("change", renderMatcherResults);
+  document.getElementById("btn-copy-kakao").addEventListener("click", copyKakaoCandidates);
+
+  document.getElementById("matcher-result-tbody").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-quick-schedule]");
+    if (!btn) return;
+    resetScheduleForm();
+    state.schedSelectedMbrIds = new Set(state.matcherSelectedMbrIds);
+    document.getElementById("sched-theme").value = btn.dataset.quickSchedule;
+    renderSchedulesTab();
+    switchAdminTab("schedules");
+    document.getElementById("sched-date").focus();
+    showToast("선택한 테마와 인원이 모임 등록 폼에 채워졌습니다.");
+  });
+
+  // 탭 2: 월별 모임 관리
+  document.getElementById("sched-member-chips").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-sched-mbr]");
+    if (!chip) return;
+    const id = chip.dataset.schedMbr;
+    if (state.schedSelectedMbrIds.has(id)) state.schedSelectedMbrIds.delete(id);
+    else state.schedSelectedMbrIds.add(id);
+    renderSchedulesTab();
+  });
+
+  document.getElementById("sched-filter-stat").addEventListener("change", renderScheduleList);
+  document.getElementById("sched-filter-ym").addEventListener("change", renderScheduleList);
+  document.getElementById("btn-cancel-sched-edit").addEventListener("click", resetScheduleForm);
+
+  document.getElementById("schedule-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const actv_dt = document.getElementById("sched-date").value.trim();
+    const thm_id = document.getElementById("sched-theme").value;
+    const memo_txt = document.getElementById("sched-memo").value.trim();
+    const mbr_ids = [...state.schedSelectedMbrIds];
+
+    if (mbr_ids.length === 0) {
+      showToast("참여 인원을 1명 이상 선택해 주세요.");
+      return;
+    }
+
+    try {
+      if (state.editingSchdId) {
+        await sbRpc("fn_update_schedule", {
+          p_schd_id: state.editingSchdId,
+          p_actv_dt: actv_dt,
+          p_thm_id: thm_id,
+          p_mbr_ids: mbr_ids,
+          p_memo_txt: memo_txt,
+        });
+        resetScheduleForm();
+        await loadAdminBootstrap();
+        showToast("모임 일정과 연결된 활동 기록을 수정했습니다.");
+      } else {
+        await sbRpc("fn_create_schedule", {
+          p_actv_dt: actv_dt,
+          p_thm_id: thm_id,
+          p_mbr_ids: mbr_ids,
+          p_memo_txt: memo_txt,
+        });
+        resetScheduleForm();
+        await loadAdminBootstrap();
+        showToast("새 모임 일정이 등록되었습니다.");
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("schedule-list").addEventListener("click", async (e) => {
+    const editBtn = e.target.closest("[data-edit-schd]");
+    if (editBtn) {
+      startEditSchedule(editBtn.dataset.editSchd);
+      return;
+    }
+
+    const completeBtn = e.target.closest("[data-complete-schd]");
+    if (completeBtn) {
+      if (!confirm("이 모임을 완료 처리하고 참여자 전원의 동호회 공식 기록에 반영할까요?")) return;
+      try {
+        await sbRpc("fn_complete_schedule", { p_schd_id: completeBtn.dataset.completeSchd });
+        await loadAdminBootstrap();
+        showToast("모임 완료 및 동호회 기록 자동 반영이 완료되었습니다!");
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest("[data-delete-schd]");
+    if (delBtn) {
+      if (!confirm("예정된 모임 일정을 삭제할까요?")) return;
+      try {
+        await sbFetch(`schedules?schd_id=eq.${encodeURIComponent(delBtn.dataset.deleteSchd)}`, {
+          method: "DELETE",
+        });
+        await loadAdminBootstrap();
+        showToast("모임 일정이 삭제되었습니다.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  });
+
+  // 탭 3-1: 회원 관리
+  document.getElementById("add-member-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await sbRpc("fn_add_member", {
+        p_login_id: document.getElementById("new-login-id").value.trim(),
+        p_emp_no: document.getElementById("new-emp-no").value.trim(),
+        p_mbr_nm: document.getElementById("new-mbr-nm").value.trim(),
+        p_admin_yn: document.getElementById("new-admin-yn").checked ? "Y" : "N",
+      });
+      e.target.reset();
+      await loadAdminBootstrap();
+      showToast("신규 회원이 추가되었습니다.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("admin-member-tbody").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-save-member]");
+    if (!btn) return;
+    const mbrId = btn.dataset.saveMember;
+    const row = btn.closest("tr");
+    const loginId = row.querySelector('[data-field="login_id"]').value.trim().split("@")[0].trim().toLowerCase();
+    const payload = {
+      login_id: loginId,
+      emp_no: row.querySelector('[data-field="emp_no"]').value.trim(),
+      mbr_nm: row.querySelector('[data-field="mbr_nm"]').value.trim(),
+      admin_yn: row.querySelector('[data-field="admin_yn"]').value,
+      actv_yn: row.querySelector('[data-field="actv_yn"]').value,
+    };
+    try {
+      await sbFetch(`members?mbr_id=eq.${encodeURIComponent(mbrId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      await loadAdminBootstrap();
+      showToast("회원 정보를 저장했습니다.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // 탭 3-2: 테마 관리
+  document.getElementById("add-theme-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await sbRpc("fn_add_theme", {
+        p_rgn_nm: document.getElementById("new-rgn-nm").value.trim(),
+        p_cafe_nm: document.getElementById("new-cafe-nm").value.trim(),
+        p_thm_nm: document.getElementById("new-thm-nm").value.trim(),
+        p_horr_yn: document.getElementById("new-horr-yn").checked ? "Y" : "N",
+      });
+      e.target.reset();
+      await loadAdminBootstrap();
+      showToast("신규 테마가 추가되었습니다.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("admin-theme-tbody").addEventListener("click", async (e) => {
+    const horrBtn = e.target.closest("[data-toggle-horror]");
+    if (horrBtn) {
+      try {
+        await sbFetch(`themes?thm_id=eq.${encodeURIComponent(horrBtn.dataset.toggleHorror)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ horr_yn: horrBtn.dataset.nextHorror }),
+        });
+        await loadAdminBootstrap();
+        showToast(horrBtn.dataset.nextHorror === "Y" ? "공포 테마로 표시했습니다." : "일반 테마로 변경했습니다.");
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    const btn = e.target.closest("[data-toggle-theme]");
+    if (!btn) return;
+    try {
+      await sbFetch(`themes?thm_id=eq.${encodeURIComponent(btn.dataset.toggleTheme)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ use_yn: btn.dataset.nextUse }),
+      });
+      await loadAdminBootstrap();
+      showToast("테마 노출 상태를 변경했습니다.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // 탭 3-3: 활동 기록 보정
+  document.getElementById("add-record-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await sbRpc("fn_upsert_activity", {
+        p_mbr_id: document.getElementById("rec-mbr-id").value,
+        p_thm_id: document.getElementById("rec-thm-id").value,
+        p_actv_type_cd: document.getElementById("rec-type-cd").value,
+        p_actv_ym: document.getElementById("rec-ym").value || null,
+      });
+      await loadAdminBootstrap();
+      showToast("활동 기록을 저장했습니다.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("rec-filter-mbr").addEventListener("change", renderAdminRecords);
+
+  document.getElementById("admin-record-tbody").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-delete-actv]");
+    if (!btn) return;
+    if (!confirm("이 활동 기록을 삭제할까요?")) return;
+    try {
+      await sbFetch(`activities?actv_id=eq.${encodeURIComponent(btn.dataset.deleteActv)}`, {
+        method: "DELETE",
+      });
+      await loadAdminBootstrap();
+      showToast("활동 기록을 삭제했습니다.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
+// 초기 실행
+bindEvents();
+const savedLoginId = localStorage.getItem("esc_login_id");
+const savedEmpNo = localStorage.getItem("esc_emp_no");
+if (savedLoginId && savedEmpNo) {
+  loginWithCredentials(savedLoginId, savedEmpNo);
+}
