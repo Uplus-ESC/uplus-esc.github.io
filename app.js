@@ -212,14 +212,15 @@ function renderMemberThemes() {
   `;
 
   const region = document.getElementById("member-region-filter").value;
-  const excludeHorror = document.getElementById("member-exclude-horror").checked;
+  const horrorFilter = document.getElementById("member-horror-filter").value;
   const keyword = document.getElementById("member-search").value.trim().toLowerCase();
 
   const filtered = all.filter((t) => {
     if (state.memberFilter === "TODO" && t.actv_type_cd) return false;
     if (state.memberFilter === "CLUB" && t.actv_type_cd !== "CLUB") return false;
     if (state.memberFilter === "PRSN" && t.actv_type_cd !== "PRSN") return false;
-    if (excludeHorror && t.horr_yn === "Y") return false;
+    if (horrorFilter === "NO_HORROR" && t.horr_yn === "Y") return false;
+    if (horrorFilter === "ONLY_HORROR" && t.horr_yn !== "Y") return false;
     if (region && t.rgn_nm !== region) return false;
     if (keyword) {
       const hay = `${t.rgn_nm} ${t.cafe_nm} ${t.thm_nm}`.toLowerCase();
@@ -319,10 +320,11 @@ function getUnplayedThemesForSelected() {
   }
 
   const region = document.getElementById("matcher-region-filter").value;
-  const excludeHorror = document.getElementById("matcher-exclude-horror").checked;
+  const horrorFilter = document.getElementById("matcher-horror-filter").value;
   return themes.filter((t) => {
     if (t.use_yn !== "Y") return false;
-    if (excludeHorror && t.horr_yn === "Y") return false;
+    if (horrorFilter === "NO_HORROR" && t.horr_yn === "Y") return false;
+    if (horrorFilter === "ONLY_HORROR" && t.horr_yn !== "Y") return false;
     if (playedThemeIds.has(t.thm_id)) return false;
     if (region && t.rgn_nm !== region) return false;
     return true;
@@ -409,9 +411,11 @@ async function copyKakaoCandidates() {
   const candidates = getUnplayedThemesForSelected();
   if (!candidates.length) return;
 
-  const excludeHorror = document.getElementById("matcher-exclude-horror").checked;
+  const horrorFilter = document.getElementById("matcher-horror-filter").value;
+  const filterTag =
+    horrorFilter === "NO_HORROR" ? " · 공포 제외" : horrorFilter === "ONLY_HORROR" ? " · 공포만" : "";
   const lines = [
-    `[ESC 방탈출 모임 후보 테마 (${candidates.length}개${excludeHorror ? " · 공포 제외" : ""})]`,
+    `[ESC 방탈출 모임 후보 테마 (${candidates.length}개${filterTag})]`,
     `참여 인원: ${selectedNames.join(", ")}`,
     "",
     ...candidates.map((t) => {
@@ -813,7 +817,7 @@ const ADMIN_HELP = {
     <strong>모임 테마 찾기 사용법</strong>
     <ul>
       <li><strong>인원 선택:</strong> 함께 갈 멤버를 클릭하면 선택 인원 <strong>전원이 아직 안 해본 테마</strong>만 즉시 추려집니다.</li>
-      <li><strong>공포 제외 & 카톡 복사:</strong> 공포 테마를 빼고 <code>카톡 공유용 복사</code>를 눌러 단톡방에 바로 공유하세요.</li>
+      <li><strong>장르 필터 & 카톡 복사:</strong> <code>공포 제외</code> 또는 <code>공포만 보기</code>를 고른 뒤 <code>카톡 공유용 복사</code>로 단톡방에 공유하세요.</li>
       <li><strong>빠른 연결:</strong> <code>이 테마로 모임 등록 →</code>을 누르면 인원과 테마가 일정 등록 폼에 자동 입력됩니다.</li>
     </ul>
   `,
@@ -910,7 +914,7 @@ function bindEvents() {
       renderMemberThemes();
     });
   });
-  document.getElementById("member-exclude-horror").addEventListener("change", renderMemberThemes);
+  document.getElementById("member-horror-filter").addEventListener("change", renderMemberThemes);
   document.getElementById("member-region-filter").addEventListener("change", renderMemberThemes);
   document.getElementById("member-search").addEventListener("input", renderMemberThemes);
 
@@ -949,7 +953,7 @@ function bindEvents() {
     state.matcherSelectedMbrIds.clear();
     renderMatcherTab();
   });
-  document.getElementById("matcher-exclude-horror").addEventListener("change", renderMatcherResults);
+  document.getElementById("matcher-horror-filter").addEventListener("change", renderMatcherResults);
   document.getElementById("matcher-region-filter").addEventListener("change", renderMatcherResults);
   document.getElementById("btn-copy-kakao").addEventListener("click", copyKakaoCandidates);
 
