@@ -685,6 +685,41 @@ function renderAdminRecords() {
     .join("");
 }
 
+// 운영진 탭별 우측 상단 도움말 내용
+const ADMIN_HELP = {
+  matcher: `
+    <strong>모임 테마 찾기 사용법</strong>
+    <ul>
+      <li><strong>인원 선택:</strong> 함께 갈 멤버를 클릭하면 선택 인원 <strong>전원이 아직 안 해본 테마</strong>만 즉시 추려집니다.</li>
+      <li><strong>공포 제외 & 카톡 복사:</strong> 공포 테마를 빼고 <code>카톡 공유용 복사</code>를 눌러 단톡방에 바로 공유하세요.</li>
+      <li><strong>빠른 연결:</strong> <code>이 테마로 모임 등록 →</code>을 누르면 인원과 테마가 일정 등록 폼에 자동 입력됩니다.</li>
+    </ul>
+  `,
+  schedules: `
+    <strong>월별 모임 관리 사용법</strong>
+    <ul>
+      <li><strong>모임 완료 자동 반영:</strong> 예정 모임의 <code>활동 완료</code>를 누르면 참여자 전원의 동호회 공식 기록(CLUB)에 자동 저장됩니다.</li>
+      <li><strong>과거 기록 수정:</strong> 완료된 과거 모임도 <code>수정</code> 버튼으로 날짜·테마·참여자를 고치면 개인 기록까지 함께 동기화됩니다.</li>
+      <li><strong>필터:</strong> 상태(예정/완료)와 연월별로 과거 모임 이력을 빠르게 찾아볼 수 있습니다.</li>
+    </ul>
+  `,
+  master: `
+    <strong>회원 · 테마 · 기록 관리 사용법</strong>
+    <ul>
+      <li><strong>회원 관리:</strong> 신규 회원을 등록하거나 아이디(메일 @앞)·사번·운영진 권한·활동 상태를 수정할 수 있습니다.</li>
+      <li><strong>테마 관리:</strong> 새 테마 추가, 클릭 한 번으로 <code>공포/일반</code> 전환, 종료 테마 <code>숨김</code> 처리가 가능합니다.</li>
+      <li><strong>활동 기록 보정:</strong> 개별 동호회/개인 기록의 누락이나 오타를 직접 추가·삭제합니다.</li>
+    </ul>
+  `,
+};
+
+function updateAdminHelp(tabName) {
+  const el = document.getElementById("admin-help-popover");
+  if (el) {
+    el.innerHTML = ADMIN_HELP[tabName] || ADMIN_HELP.matcher;
+  }
+}
+
 function switchAdminTab(tabName) {
   document.querySelectorAll(".admin-tabs .tab-btn").forEach((btn) => {
     const active = btn.dataset.tab === tabName;
@@ -694,12 +729,46 @@ function switchAdminTab(tabName) {
   document.querySelectorAll(".tab-panel").forEach((panel) => {
     panel.hidden = panel.id !== `tab-${tabName}`;
   });
+  updateAdminHelp(tabName);
 }
 
 // =====================================================================
 // 4. 이벤트 바인딩 및 초기화
 // =====================================================================
 function bindEvents() {
+  // 인포메이션(i) 버튼 클릭 토글 (모바일/키보드 대응) 및 외부 클릭/ESC 닫기
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".info-btn");
+    if (btn) {
+      const wrap = btn.closest(".info-help");
+      const willOpen = !wrap.classList.contains("open");
+      document.querySelectorAll(".info-help.open").forEach((el) => {
+        el.classList.remove("open");
+        el.querySelector(".info-btn")?.setAttribute("aria-expanded", "false");
+      });
+      if (willOpen) {
+        wrap.classList.add("open");
+        btn.setAttribute("aria-expanded", "true");
+      }
+      return;
+    }
+    if (!e.target.closest(".info-help")) {
+      document.querySelectorAll(".info-help.open").forEach((el) => {
+        el.classList.remove("open");
+        el.querySelector(".info-btn")?.setAttribute("aria-expanded", "false");
+      });
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      document.querySelectorAll(".info-help.open").forEach((el) => {
+        el.classList.remove("open");
+        el.querySelector(".info-btn")?.setAttribute("aria-expanded", "false");
+      });
+    }
+  });
+
   document.getElementById("login-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const loginId = document.getElementById("login-id-input").value.trim();
@@ -991,6 +1060,7 @@ function bindEvents() {
 
 // 초기 실행
 bindEvents();
+updateAdminHelp("matcher");
 const savedLoginId = localStorage.getItem("esc_login_id");
 const savedEmpNo = localStorage.getItem("esc_emp_no");
 if (savedLoginId && savedEmpNo) {

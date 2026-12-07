@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
   <title>ESC 방탈출 동호회</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -13,7 +14,20 @@
        ========================================================= -->
   <main id="login-view" class="login-shell">
     <section class="login-card" aria-labelledby="login-title">
-      <div class="brand-badge">ESC</div>
+      <div class="card-top-row">
+        <div class="brand-badge">ESC</div>
+        <div class="info-help">
+          <button type="button" class="info-btn" aria-label="로그인 도움말" aria-expanded="false">i</button>
+          <div class="info-popover" role="tooltip">
+            <strong>로그인 안내</strong>
+            <ul>
+              <li><strong>아이디:</strong> 회사 이메일의 <code>@</code> 앞부분을 입력하세요.</li>
+              <li><strong>비밀번호:</strong> 본인 사번을 입력하세요.</li>
+              <li>신규 가입이나 계정 정보 수정은 동호회 운영진에게 문의해 주세요.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
       <h1 id="login-title">방탈출 동호회 활동 관리</h1>
       <p class="muted">회사 메일 아이디(@ 앞부분)와 비밀번호(사번)로 입장하세요.</p>
 
@@ -67,7 +81,20 @@
           <h2>내 테마 기록</h2>
           <p class="muted">동호회 공식 기록은 잠금 처리되며, 개인적으로 다녀온 방탈출만 자유롭게 체크할 수 있습니다.</p>
         </div>
-        <div id="member-summary" class="summary-pills" aria-live="polite"></div>
+        <div class="page-head-right">
+          <div id="member-summary" class="summary-pills" aria-live="polite"></div>
+          <div class="info-help">
+            <button type="button" class="info-btn" aria-label="내 테마 기록 도움말" aria-expanded="false">i</button>
+            <div class="info-popover" role="tooltip">
+              <strong>내 테마 기록 사용법</strong>
+              <ul>
+                <li><strong>동호회 기록(🔒):</strong> 공식 모임 이력으로, 운영진만 수정할 수 있습니다.</li>
+                <li><strong>개인 활동 체크:</strong> 동호회 외에 개인적으로 다녀온 테마를 체크해 두면, 다음 모임 추천 시 중복되지 않습니다.</li>
+                <li><strong>필터:</strong> 안 한 테마만 모아보거나 <code>공포 제외</code>·지역·검색어로 빠르게 찾을 수 있습니다.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="toolbar" aria-label="테마 필터">
@@ -106,16 +133,22 @@
 
     <!-- 2-2. 운영진: 어드민 관리 화면 -->
     <main id="admin-view" class="container" hidden>
-      <div class="admin-tabs" role="tablist" aria-label="운영진 메뉴">
-        <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="matcher">
-          모임 테마 찾기
-        </button>
-        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="schedules">
-          월별 모임 관리
-        </button>
-        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="master">
-          회원 · 테마 · 기록 관리
-        </button>
+      <div class="admin-tabs-bar">
+        <div class="admin-tabs" role="tablist" aria-label="운영진 메뉴">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="matcher">
+            모임 테마 찾기
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="schedules">
+            월별 모임 관리
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="master">
+            회원 · 테마 · 기록 관리
+          </button>
+        </div>
+        <div class="info-help">
+          <button type="button" class="info-btn" aria-label="운영진 페이지 도움말" aria-expanded="false">i</button>
+          <div id="admin-help-popover" class="info-popover" role="tooltip"></div>
+        </div>
       </div>
 
       <!-- 탭 1: 모임 테마 찾기 -->
