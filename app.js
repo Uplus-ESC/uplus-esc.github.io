@@ -262,10 +262,10 @@ function renderMemberThemes() {
 
       return `
         <tr>
+          <td class="col-status">${statusCell}</td>
           <td>${escapeHtml(t.rgn_nm)}</td>
           <td>${escapeHtml(t.cafe_nm)}</td>
           <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
-          <td class="col-action">${statusCell}</td>
         </tr>
       `;
     })
@@ -843,7 +843,7 @@ const ADMIN_HELP = {
     <ul>
       <li><strong>회원 관리:</strong> 기본은 조회 모드이며, 우측 상단 <code>수정 모드</code>를 눌러 회원 추가 및 아이디·사번·권한을 수정합니다.</li>
       <li><strong>테마 관리:</strong> 기본은 조회 모드이며, <code>수정 모드</code>에서 테마 추가 및 지역·장르·표시 여부(<code>Y</code>/<code>N</code>)를 수정합니다.</li>
-      <li><strong>활동 기록 보정:</strong> 개별 ESC/개인 기록의 누락이나 오타를 직접 추가·삭제합니다. (모임 일정 수정은 월별 모임 관리 탭 이용)</li>
+      <li><strong>활동 기록 보정:</strong> 개별 ESC/개인 기록을 추가·수정·삭제하면 연결된 월별 모임 일정도 자동으로 함께 반영됩니다.</li>
     </ul>
   `,
 };
@@ -1221,13 +1221,11 @@ function bindEvents() {
   document.getElementById("admin-record-tbody").addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-delete-actv]");
     if (!btn) return;
-    if (!confirm("이 활동 기록을 삭제할까요?")) return;
+    if (!confirm("이 활동 기록을 삭제할까요? (연결된 모임 참여자에서도 함께 제외됩니다)")) return;
     try {
-      await sbFetch(`activities?actv_id=eq.${encodeURIComponent(btn.dataset.deleteActv)}`, {
-        method: "DELETE",
-      });
+      await sbRpc("fn_delete_activity", { p_actv_id: btn.dataset.deleteActv });
       await loadAdminBootstrap();
-      showToast("활동 기록을 삭제했습니다.");
+      showToast("활동 기록과 연결된 모임 이력을 정리했습니다.");
     } catch (err) {
       showToast(err.message);
     }

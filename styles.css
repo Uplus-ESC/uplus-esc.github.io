@@ -457,6 +457,12 @@ select:focus {
   text-align: right;
 }
 
+.col-status {
+  width: 1%;
+  white-space: nowrap;
+  text-align: center;
+}
+
 .empty-cell {
   text-align: center;
   color: var(--muted);
