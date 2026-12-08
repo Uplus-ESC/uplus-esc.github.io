@@ -40,6 +40,15 @@ function horrorBadge(horrYn) {
   return horrYn === "Y" ? '<span class="badge badge-horror">공포</span>' : "";
 }
 
+// 지역 -> 매장 -> 테마명 한국어 가나다 순 정렬 비교 함수
+function compareThemesKo(a, b) {
+  return (
+    String(a.rgn_nm || "").localeCompare(String(b.rgn_nm || ""), "ko") ||
+    String(a.cafe_nm || "").localeCompare(String(b.cafe_nm || ""), "ko") ||
+    String(a.thm_nm || "").localeCompare(String(b.thm_nm || ""), "ko")
+  );
+}
+
 // =====================================================================
 // Supabase RPC 호출 도우미
 // =====================================================================
@@ -185,11 +194,11 @@ async function switchMode(mode) {
 // 2. 일반 회원: 활동 기록 조회 및 개인 활동 체크
 // =====================================================================
 async function loadMemberThemes() {
-  state.memberThemes = (await sbAuthedRpc("fn_get_member_themes")) || [];
+  state.memberThemes = ((await sbAuthedRpc("fn_get_member_themes")) || []).sort(compareThemesKo);
 
   const regionSelect = document.getElementById("member-region-filter");
   const prevRegion = regionSelect.value;
-  const regions = [...new Set(state.memberThemes.map((t) => t.rgn_nm))].sort();
+  const regions = [...new Set(state.memberThemes.map((t) => t.rgn_nm))].sort((a, b) => a.localeCompare(b, "ko"));
   regionSelect.innerHTML =
     '<option value="">전체 지역</option>' +
     regions.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join("");
@@ -207,8 +216,8 @@ function renderMemberThemes() {
   document.getElementById("member-summary").innerHTML = `
     <span class="pill">전체 <strong>${all.length}</strong></span>
     <span class="pill">미체험 <strong>${todoCnt}</strong></span>
-    <span class="pill">ESC <strong>${clubCnt}</strong></span>
-    <span class="pill">개인 <strong>${prsnCnt}</strong></span>
+    <span class="pill pill-club">ESC <strong>${clubCnt}</strong></span>
+    <span class="pill pill-prsn">개인 <strong>${prsnCnt}</strong></span>
   `;
 
   const region = document.getElementById("member-region-filter").value;
@@ -237,7 +246,8 @@ function renderMemberThemes() {
 
   tbody.innerHTML = filtered
     .map((t) => {
-      // 체험 여부 통합 셀: ESC는 클릭 불가, 미체험 <-> 개인은 클릭으로 즉시 전환
+      // 체험 여부 통합 셀: ESC(파랑 채움·잠금) / 개인(초록 채움·클릭 해제) / 미체험(투명 점선·클릭 체크)
+      let rowClass = "row-todo";
       let statusCell = `
         <button
           type="button"
@@ -249,9 +259,11 @@ function renderMemberThemes() {
       `;
 
       if (t.actv_type_cd === "CLUB") {
+        rowClass = "row-club";
         const titleTip = t.actv_ym ? `ESC 공식 활동 (${t.actv_ym}) - 수정 불가` : "ESC 공식 활동 - 수정 불가";
-        statusCell = `<span class="badge badge-club badge-static" title="${escapeHtml(titleTip)}">ESC</span>`;
+        statusCell = `<span class="badge badge-club badge-static" title="${escapeHtml(titleTip)}">🔒 ESC</span>`;
       } else if (t.actv_type_cd === "PRSN") {
+        rowClass = "row-prsn";
         statusCell = `
           <button
             type="button"
@@ -259,12 +271,12 @@ function renderMemberThemes() {
             data-personal-toggle="${t.thm_id}"
             data-done="false"
             title="클릭하면 미체험으로 변경됩니다"
-          >개인</button>
+          >✓ 개인</button>
         `;
       }
 
       return `
-        <tr>
+        <tr class="${rowClass}">
           <td class="col-status">${statusCell}</td>
           <td class="col-fit">${escapeHtml(t.rgn_nm)}</td>
           <td class="col-fit">${escapeHtml(t.cafe_nm)}</td>
@@ -296,8 +308,8 @@ async function togglePersonalActivity(thmId, done, btnEl) {
 async function loadAdminBootstrap() {
   const data = await sbAuthedRpc("fn_admin_bootstrap");
   state.adminData = {
-    members: data.members || [],
-    themes: data.themes || [],
+    members: (data.members || []).sort((a, b) => String(a.mbr_nm).localeCompare(String(b.mbr_nm), "ko")),
+    themes: (data.themes || []).sort(compareThemesKo),
     activities: data.activities || [],
     schedules: data.schedules || [],
   };
@@ -349,7 +361,7 @@ function renderMatcherTab() {
   const prevRegion = regionSelect.value;
   const regions = [
     ...new Set(state.adminData.themes.filter((t) => t.use_yn === "Y").map((t) => t.rgn_nm)),
-  ].sort();
+  ].sort((a, b) => a.localeCompare(b, "ko"));
   regionSelect.innerHTML =
     '<option value="">전체 지역</option>' +
     regions.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join("");
@@ -833,7 +845,7 @@ const ADMIN_HELP = {
     <strong>회원 · 테마 · 기록 관리 사용법</strong>
     <ul>
       <li><strong>회원 관리:</strong> 기본은 조회 모드이며, 우측 상단 <code>수정 모드</code>를 눌러 회원 추가 및 아이디·사번·권한을 수정합니다.</li>
-      <li><strong>테마 관리:</strong> 기본은 조회 모드이며, <code>수정 모드</code>에서 테마 추가 및 지역·장르·표시 여부(<code>Y</code>/<code>N</code>)를 수정합니다.</li>
+      <li><strong>테마 관리:</strong> 기본은 조회 모드이며, <code>수정 모드</code>에서 테마 추가 및 지역·매장·장르·표시 여부(<code>Y</code>/<code>N</code>)를 수정합니다.</li>
       <li><strong>활동 기록 보정:</strong> 개별 ESC/개인 기록을 추가·수정·삭제하면 연결된 월별 모임 일정도 자동으로 함께 반영됩니다.</li>
     </ul>
   `,
@@ -1172,7 +1184,7 @@ function bindEvents() {
     const cafeNm = row.querySelector('[data-field="cafe_nm"]').value.trim();
     const thmNm = row.querySelector('[data-field="thm_nm"]').value.trim();
     if (!cafeNm || !thmNm) {
-      showToast("카페명과 테마명을 입력해 주세요.");
+      showToast("매장명과 테마명을 입력해 주세요.");
       return;
     }
     try {
