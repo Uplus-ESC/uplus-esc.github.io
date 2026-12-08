@@ -49,6 +49,18 @@ function compareThemesKo(a, b) {
   );
 }
 
+// 지역 드롭다운 표준 순서 정렬 (강남 -> 홍대 -> 신촌 -> 기타)
+function sortRegions(list) {
+  return [...list].sort((a, b) => {
+    const ia = REGIONS.indexOf(a);
+    const ib = REGIONS.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return String(a).localeCompare(String(b), "ko");
+  });
+}
+
 // =====================================================================
 // Supabase REST / RPC 호출 도우미
 // =====================================================================
@@ -120,7 +132,12 @@ function showToast(message) {
 // =====================================================================
 async function loginWithCredentials(loginId, empNo, isAuto = false) {
   const errEl = document.getElementById("login-error");
+  const submitBtn = document.querySelector('#login-form button[type="submit"]');
   errEl.hidden = true;
+  if (submitBtn && !isAuto) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "확인 중...";
+  }
 
   try {
     const rows = await sbRpc("fn_login", {
@@ -157,6 +174,11 @@ async function loginWithCredentials(loginId, empNo, isAuto = false) {
     }
     errEl.textContent = err.message;
     errEl.hidden = false;
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "입장하기";
+    }
   }
 }
 
@@ -194,11 +216,15 @@ async function switchMode(mode) {
 // 2. 일반 회원: 활동 기록 조회 및 개인 활동 체크
 // =====================================================================
 async function loadMemberThemes() {
+  if (!state.memberThemes.length) {
+    document.getElementById("member-theme-tbody").innerHTML =
+      `<tr><td colspan="4" class="empty-cell">활동 기록을 불러오는 중...</td></tr>`;
+  }
   state.memberThemes = ((await sbAuthedRpc("fn_get_member_themes")) || []).sort(compareThemesKo);
 
   const regionSelect = document.getElementById("member-region-filter");
   const prevRegion = regionSelect.value;
-  const regions = [...new Set(state.memberThemes.map((t) => t.rgn_nm))].sort((a, b) => a.localeCompare(b, "ko"));
+  const regions = sortRegions(new Set(state.memberThemes.map((t) => t.rgn_nm)));
   regionSelect.innerHTML =
     '<option value="">전체 지역</option>' +
     regions.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join("");
@@ -306,6 +332,12 @@ async function togglePersonalActivity(thmId, done, btnEl) {
 // 3. 운영진: 전체 데이터 로드 및 3개 탭 렌더링
 // =====================================================================
 async function loadAdminBootstrap() {
+  if (!state.adminData.themes.length) {
+    document.getElementById("matcher-result-tbody").innerHTML =
+      `<tr><td colspan="4" class="empty-cell">운영진 데이터를 불러오는 중...</td></tr>`;
+    document.getElementById("schedule-list").innerHTML =
+      `<p class="muted">모임 일정을 불러오는 중...</p>`;
+  }
   const data = await sbAuthedRpc("fn_admin_bootstrap");
   state.adminData = {
     members: (data.members || []).sort((a, b) => String(a.mbr_nm).localeCompare(String(b.mbr_nm), "ko")),
@@ -359,9 +391,9 @@ function renderMatcherTab() {
 
   const regionSelect = document.getElementById("matcher-region-filter");
   const prevRegion = regionSelect.value;
-  const regions = [
-    ...new Set(state.adminData.themes.filter((t) => t.use_yn === "Y").map((t) => t.rgn_nm)),
-  ].sort();
+  const regions = sortRegions(
+    new Set(state.adminData.themes.filter((t) => t.use_yn === "Y").map((t) => t.rgn_nm))
+  );
   regionSelect.innerHTML =
     '<option value="">전체 지역</option>' +
     regions.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join("");
@@ -628,7 +660,7 @@ function startEditSchedule(schdId) {
 
   state.editingSchdId = schdId;
   document.getElementById("sched-form-title").textContent =
-    `모임 일정 수정 (${target.schd_id}${target.stat_cd === "DONE" ? " · 완료된 과거 모임" : ""})`;
+    `모임 일정 수정 (${target.actv_dt}${target.stat_cd === "DONE" ? " · 완료된 과거 모임" : ""})`;
   document.getElementById("sched-form-sub").textContent =
     target.stat_cd === "DONE"
       ? "수정 저장 시 연결된 참여자 전원의 동호회 공식 기록(CLUB)도 함께 자동 업데이트됩니다."
@@ -825,7 +857,7 @@ const ADMIN_HELP = {
     <strong>모임 테마 찾기 사용법</strong>
     <ul>
       <li><strong>인원 선택:</strong> 함께 갈 멤버를 클릭하면 선택 인원 <strong>전원이 아직 안 해본 테마</strong>만 즉시 추려집니다.</li>
-      <li><strong>공포 제외 & 카톡 복사:</strong> 공포 테마를 빼고 <code>카톡 공유용 복사</code>를 눌러 단톡방에 바로 공유하세요.</li>
+      <li><strong>공포 필터 & 카톡 복사:</strong> <code>공포 제외 / 공포만 보기</code>로 원하는 장르만 추린 뒤 <code>카톡 공유용 복사</code>를 눌러 단톡방에 바로 공유하세요.</li>
       <li><strong>빠른 연결:</strong> <code>이 테마로 모임 등록 →</code>을 누르면 인원과 테마가 일정 등록 폼에 자동 입력됩니다.</li>
     </ul>
   `,

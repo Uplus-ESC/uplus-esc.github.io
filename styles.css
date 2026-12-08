@@ -112,34 +112,6 @@ h1, h2, h3, p {
   font-size: 13px;
 }
 
-.proto-help {
-  margin-top: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.proto-help summary {
-  cursor: pointer;
-  user-select: none;
-}
-
-.proto-help ul {
-  margin: 8px 0 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.proto-help code {
-  background: var(--surface-2);
-  color: var(--text);
-  padding: 1px 6px;
-  border-radius: 4px;
-}
-
 /* ---------------- 공통 입력/버튼 ---------------- */
 input[type="text"],
 input[type="password"],
