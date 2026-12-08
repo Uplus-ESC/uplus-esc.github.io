@@ -1,7 +1,7 @@
 /**
  * ESC 방탈출 동호회 활동·모임 관리 클라이언트 스크립트 (Supabase + GitHub Pages 버전)
  *
- * 외부 CDN 의존성 없이 브라우저 기본 fetch로 Supabase 보안 RPC만 호출합니다.
+ * 외부 CDN 의존성 없이 브라우저 기본 fetch로 Supabase REST API 및 RPC를 직접 호출합니다.
  */
 
 // 표준 지역 목록 (강남, 홍대, 신촌 외 지역은 '기타'로 통합 관리)
@@ -50,7 +50,7 @@ function compareThemesKo(a, b) {
 }
 
 // =====================================================================
-// Supabase RPC 호출 도우미
+// Supabase REST / RPC 호출 도우미
 // =====================================================================
 function getSupabaseConfig() {
   const cfg = window.ESC_CONFIG || {};
@@ -361,7 +361,7 @@ function renderMatcherTab() {
   const prevRegion = regionSelect.value;
   const regions = [
     ...new Set(state.adminData.themes.filter((t) => t.use_yn === "Y").map((t) => t.rgn_nm)),
-  ].sort((a, b) => a.localeCompare(b, "ko"));
+  ].sort();
   regionSelect.innerHTML =
     '<option value="">전체 지역</option>' +
     regions.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join("");
@@ -631,7 +631,7 @@ function startEditSchedule(schdId) {
     `모임 일정 수정 (${target.schd_id}${target.stat_cd === "DONE" ? " · 완료된 과거 모임" : ""})`;
   document.getElementById("sched-form-sub").textContent =
     target.stat_cd === "DONE"
-      ? "수정 저장 시 연결된 참여자 전원의 ESC 공식 기록도 함께 자동 업데이트됩니다."
+      ? "수정 저장 시 연결된 참여자 전원의 동호회 공식 기록(CLUB)도 함께 자동 업데이트됩니다."
       : "예정된 모임의 날짜, 테마, 참여 인원, 메모를 수정합니다.";
   document.getElementById("btn-submit-sched").textContent = "수정 저장";
   document.getElementById("btn-cancel-sched-edit").hidden = false;
@@ -677,7 +677,6 @@ function renderMasterTab() {
       if (!state.memberEditMode) {
         return `
           <tr>
-            <td class="muted">${escapeHtml(m.mbr_id)}</td>
             <td>${escapeHtml(m.login_id)}</td>
             <td class="muted">${escapeHtml(m.emp_no)}</td>
             <td><strong>${escapeHtml(m.mbr_nm)}</strong></td>
@@ -688,7 +687,6 @@ function renderMasterTab() {
       }
       return `
       <tr data-member-row="${m.mbr_id}">
-        <td class="muted">${escapeHtml(m.mbr_id)}</td>
         <td><input type="text" class="table-input" data-field="login_id" value="${escapeHtml(m.login_id)}" /></td>
         <td><input type="text" class="table-input" data-field="emp_no" value="${escapeHtml(m.emp_no)}" /></td>
         <td><input type="text" class="table-input" data-field="mbr_nm" value="${escapeHtml(m.mbr_nm)}" /></td>
@@ -725,7 +723,6 @@ function renderMasterTab() {
       if (!state.themeEditMode) {
         return `
           <tr>
-            <td class="muted">${escapeHtml(t.thm_id)}</td>
             <td>${escapeHtml(t.rgn_nm)}</td>
             <td>${escapeHtml(t.cafe_nm)}</td>
             <td><strong>${escapeHtml(t.thm_nm)}</strong></td>
@@ -740,7 +737,6 @@ function renderMasterTab() {
       ).join("");
       return `
       <tr data-theme-row="${t.thm_id}">
-        <td class="muted">${escapeHtml(t.thm_id)}</td>
         <td>
           <select data-field="rgn_nm">${regionOpts}</select>
         </td>
@@ -829,14 +825,14 @@ const ADMIN_HELP = {
     <strong>모임 테마 찾기 사용법</strong>
     <ul>
       <li><strong>인원 선택:</strong> 함께 갈 멤버를 클릭하면 선택 인원 <strong>전원이 아직 안 해본 테마</strong>만 즉시 추려집니다.</li>
-      <li><strong>장르 필터 & 카톡 복사:</strong> <code>공포 제외</code> 또는 <code>공포만 보기</code>를 고른 뒤 <code>카톡 공유용 복사</code>로 단톡방에 공유하세요.</li>
+      <li><strong>공포 제외 & 카톡 복사:</strong> 공포 테마를 빼고 <code>카톡 공유용 복사</code>를 눌러 단톡방에 바로 공유하세요.</li>
       <li><strong>빠른 연결:</strong> <code>이 테마로 모임 등록 →</code>을 누르면 인원과 테마가 일정 등록 폼에 자동 입력됩니다.</li>
     </ul>
   `,
   schedules: `
     <strong>월별 모임 관리 사용법</strong>
     <ul>
-      <li><strong>모임 완료 자동 반영:</strong> 예정 모임의 <code>활동 완료</code>를 누르면 참여자 전원의 ESC 공식 기록에 자동 저장됩니다.</li>
+      <li><strong>모임 완료 자동 반영:</strong> 예정 모임의 <code>활동 완료</code>를 누르면 참여자 전원의 동호회 공식 기록(CLUB)에 자동 저장됩니다.</li>
       <li><strong>과거 기록 수정:</strong> 완료된 과거 모임도 <code>수정</code> 버튼으로 날짜·테마·참여자를 고치면 개인 기록까지 함께 동기화됩니다.</li>
       <li><strong>필터:</strong> 상태(예정/완료)와 연월별로 과거 모임 이력을 빠르게 찾아볼 수 있습니다.</li>
     </ul>
@@ -844,8 +840,8 @@ const ADMIN_HELP = {
   master: `
     <strong>회원 · 테마 · 기록 관리 사용법</strong>
     <ul>
-      <li><strong>회원 관리:</strong> 기본은 조회 모드이며, 우측 상단 <code>수정 모드</code>를 눌러 회원 추가 및 아이디·사번·권한을 수정합니다.</li>
-      <li><strong>테마 관리:</strong> 기본은 조회 모드이며, <code>수정 모드</code>에서 테마 추가 및 지역·매장·장르·표시 여부(<code>Y</code>/<code>N</code>)를 수정합니다.</li>
+      <li><strong>회원 관리:</strong> 신규 회원을 등록하거나 아이디(메일 @앞)·사번·운영진 권한·활동 상태를 수정할 수 있습니다.</li>
+      <li><strong>테마 관리:</strong> 지역 선택·매장·테마명·장르(공포/일반)·표시 여부(<code>Y</code>/<code>N</code>)를 바로 수정하고 저장할 수 있습니다.</li>
       <li><strong>활동 기록 보정:</strong> 개별 ESC/개인 기록을 추가·수정·삭제하면 연결된 월별 모임 일정도 자동으로 함께 반영됩니다.</li>
     </ul>
   `,

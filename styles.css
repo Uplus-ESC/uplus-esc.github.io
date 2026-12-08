@@ -487,9 +487,9 @@ select:focus {
 }
 
 .badge-club {
-  background: #1f6feb;
-  color: #ffffff;
-  border: 1px solid #388bfd;
+  background: #224d8a;
+  color: #dbeafe;
+  border: 1px solid #366bb3;
 }
 
 .badge-prsn {
@@ -546,7 +546,7 @@ select:focus {
 
 /* 행 왼쪽 컬러 포인트 바 (체험 여부 즉시 구분) */
 .data-table tbody tr.row-club td:first-child {
-  box-shadow: inset 3px 0 0 #388bfd;
+  box-shadow: inset 3px 0 0 #366bb3;
 }
 
 .data-table tbody tr.row-prsn td:first-child {
@@ -554,7 +554,7 @@ select:focus {
 }
 
 .data-table tbody tr.row-club {
-  background: rgba(31, 111, 235, 0.05);
+  background: rgba(54, 107, 179, 0.045);
 }
 
 .data-table tbody tr.row-prsn {
