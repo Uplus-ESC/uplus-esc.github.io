@@ -25,6 +25,9 @@ const state = {
   editingSchdId: null,
   memberEditMode: false, // 회원 관리 조회/수정 모드 (기본: 조회)
   themeEditMode: false,  // 테마 관리 조회/수정 모드 (기본: 조회)
+  inspectMbrId: "",      // 회원별 활동 조회 선택 회원 ID
+  inspectFilter: "ALL",  // 회원별 활동 조회 상태 필터
+  inspectEditMode: false, // 회원별 활동 조회 수정 토글 (기본: OFF)
 };
 
 function escapeHtml(str) {
@@ -329,7 +332,7 @@ async function togglePersonalActivity(thmId, done, btnEl) {
 }
 
 // =====================================================================
-// 3. 운영진: 전체 데이터 로드 및 3개 탭 렌더링
+// 3. 운영진: 전체 데이터 로드 및 4개 탭 렌더링
 // =====================================================================
 async function loadAdminBootstrap() {
   if (!state.adminData.themes.length) {
@@ -347,6 +350,7 @@ async function loadAdminBootstrap() {
   };
   renderMatcherTab();
   renderSchedulesTab();
+  renderMemberLogTab();
   renderMasterTab();
 }
 
@@ -692,7 +696,190 @@ function resetScheduleForm() {
   renderSchedulesTab();
 }
 
-// ---------------- 탭 3: 회원 · 테마 · 기록 관리 ----------------
+// ---------------- 탭 3: 회원별 활동 조회 (개인 화면 동일 UI + 수정 토글) ----------------
+function renderMemberLogTab() {
+  const { members, themes } = state.adminData;
+  const mbrSelect = document.getElementById("inspect-mbr-id");
+  const prevId = state.inspectMbrId || mbrSelect.value;
+
+  mbrSelect.innerHTML = members
+    .map((m) => {
+      const inactiveTag = m.actv_yn === "N" ? " · 비활성" : "";
+      return `<option value="${m.mbr_id}">${escapeHtml(m.mbr_nm)} (${escapeHtml(m.login_id)}${inactiveTag})</option>`;
+    })
+    .join("");
+
+  if (prevId && members.some((m) => m.mbr_id === prevId)) {
+    state.inspectMbrId = prevId;
+  } else if (state.user && members.some((m) => m.mbr_id === state.user.mbr_id)) {
+    state.inspectMbrId = state.user.mbr_id;
+  } else {
+    state.inspectMbrId = members[0]?.mbr_id || "";
+  }
+  mbrSelect.value = state.inspectMbrId;
+
+  const regionSelect = document.getElementById("inspect-region-filter");
+  const prevRegion = regionSelect.value;
+  const regions = sortRegions(new Set(themes.map((t) => t.rgn_nm)));
+  regionSelect.innerHTML =
+    '<option value="">전체 지역</option>' +
+    regions.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join("");
+  regionSelect.value = prevRegion;
+
+  document.getElementById("inspect-edit-toggle").checked = state.inspectEditMode;
+  renderInspectThemes();
+}
+
+function renderInspectThemes() {
+  const { members, themes, activities } = state.adminData;
+  const targetMember = members.find((m) => m.mbr_id === state.inspectMbrId);
+  const hintEl = document.getElementById("inspect-mode-hint");
+  const tbody = document.getElementById("inspect-theme-tbody");
+
+  if (!targetMember) {
+    document.getElementById("inspect-summary").innerHTML = "";
+    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">조회할 회원을 선택해 주세요.</td></tr>`;
+    return;
+  }
+
+  // 수정 모드 안내 문구 갱신
+  if (state.inspectEditMode) {
+    hintEl.textContent = `현재 [${targetMember.mbr_nm}] 님의 개인 기록 수정 모드입니다. 미체험 ↔ 개인을 클릭하면 즉시 반영됩니다. (ESC 기록은 수정 불가)`;
+    hintEl.classList.add("hint-edit-on");
+  } else {
+    hintEl.textContent = `조회 전용 모드입니다. [${targetMember.mbr_nm}] 님의 기록을 수정하려면 위 수정 모드 토글을 켜세요.`;
+    hintEl.classList.remove("hint-edit-on");
+  }
+
+  // 선택 회원의 활동 기록을 테마 ID 기준 맵으로 구성 (일반 회원 화면과 동일 구조)
+  const actvByTheme = new Map();
+  for (const a of activities) {
+    if (a.mbr_id === targetMember.mbr_id) {
+      actvByTheme.set(a.thm_id, a);
+    }
+  }
+
+  const all = themes.map((t) => {
+    const a = actvByTheme.get(t.thm_id);
+    return {
+      ...t,
+      actv_id: a ? a.actv_id : null,
+      actv_ym: a ? a.actv_ym : null,
+      actv_type_cd: a ? a.actv_type_cd : null,
+    };
+  });
+
+  const clubCnt = all.filter((t) => t.actv_type_cd === "CLUB").length;
+  const prsnCnt = all.filter((t) => t.actv_type_cd === "PRSN").length;
+  const todoCnt = all.length - clubCnt - prsnCnt;
+
+  document.getElementById("inspect-summary").innerHTML = `
+    <span class="pill">전체 <strong>${all.length}</strong></span>
+    <span class="pill">미체험 <strong>${todoCnt}</strong></span>
+    <span class="pill pill-club">ESC <strong>${clubCnt}</strong></span>
+    <span class="pill pill-prsn">개인 <strong>${prsnCnt}</strong></span>
+  `;
+
+  const region = document.getElementById("inspect-region-filter").value;
+  const horrorFilter = document.getElementById("inspect-horror-filter").value;
+  const keyword = document.getElementById("inspect-search").value.trim().toLowerCase();
+
+  const filtered = all.filter((t) => {
+    if (state.inspectFilter === "TODO" && t.actv_type_cd) return false;
+    if (state.inspectFilter === "CLUB" && t.actv_type_cd !== "CLUB") return false;
+    if (state.inspectFilter === "PRSN" && t.actv_type_cd !== "PRSN") return false;
+    if (horrorFilter === "NO_HORROR" && t.horr_yn === "Y") return false;
+    if (horrorFilter === "ONLY_HORROR" && t.horr_yn !== "Y") return false;
+    if (region && t.rgn_nm !== region) return false;
+    if (keyword) {
+      const hay = `${t.rgn_nm} ${t.cafe_nm} ${t.thm_nm}`.toLowerCase();
+      if (!hay.includes(keyword)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">조건에 맞는 테마가 없습니다.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((t) => {
+      let rowClass = "row-todo";
+      let statusCell;
+
+      if (t.actv_type_cd === "CLUB") {
+        rowClass = "row-club";
+        const titleTip = t.actv_ym ? `ESC 공식 활동 (${t.actv_ym}) - 수정 불가` : "ESC 공식 활동 - 수정 불가";
+        statusCell = `<span class="badge badge-club badge-static" title="${escapeHtml(titleTip)}">🔒 ESC</span>`;
+      } else if (t.actv_type_cd === "PRSN") {
+        rowClass = "row-prsn";
+        statusCell = state.inspectEditMode
+          ? `
+            <button
+              type="button"
+              class="badge badge-prsn badge-toggle"
+              data-inspect-toggle="${t.thm_id}"
+              data-actv-id="${escapeHtml(t.actv_id || "")}"
+              data-done="false"
+              title="클릭하면 미체험으로 변경됩니다"
+            >✓ 개인</button>
+          `
+          : `<span class="badge badge-prsn badge-static">✓ 개인</span>`;
+      } else {
+        statusCell = state.inspectEditMode
+          ? `
+            <button
+              type="button"
+              class="badge badge-todo badge-toggle"
+              data-inspect-toggle="${t.thm_id}"
+              data-done="true"
+              title="클릭하면 개인 체험으로 변경됩니다"
+            >미체험</button>
+          `
+          : `<span class="badge badge-todo badge-static">미체험</span>`;
+      }
+
+      return `
+        <tr class="${rowClass}">
+          <td class="col-status">${statusCell}</td>
+          <td class="col-fit">${escapeHtml(t.rgn_nm)}</td>
+          <td class="col-fit">${escapeHtml(t.cafe_nm)}</td>
+          <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function toggleInspectPersonalActivity(thmId, actvId, done, btnEl) {
+  if (!state.inspectMbrId) return;
+  if (btnEl) btnEl.disabled = true;
+  try {
+    if (done) {
+      await sbAuthedRpc("fn_admin_upsert_activity", {
+        p_mbr_id: state.inspectMbrId,
+        p_thm_id: thmId,
+        p_actv_type_cd: "PRSN",
+        p_actv_ym: null,
+      });
+    } else if (actvId) {
+      await sbAuthedRpc("fn_admin_delete_activity", { p_actv_id: actvId });
+    }
+    await loadAdminBootstrap();
+    const mbrNm = state.adminData.members.find((m) => m.mbr_id === state.inspectMbrId)?.mbr_nm || "선택 회원";
+    showToast(
+      done
+        ? `${mbrNm} 님의 개인 체험으로 변경했습니다.`
+        : `${mbrNm} 님의 미체험으로 변경했습니다.`
+    );
+  } catch (err) {
+    if (btnEl) btnEl.disabled = false;
+    showToast(err.message);
+  }
+}
+
+// ---------------- 탭 4: 회원 · 테마 · 기록 관리 ----------------
 function renderMasterTab() {
   const { members, themes } = state.adminData;
 
@@ -867,6 +1054,14 @@ const ADMIN_HELP = {
       <li><strong>모임 완료 자동 반영:</strong> 예정 모임의 <code>활동 완료</code>를 누르면 참여자 전원의 동호회 공식 기록(CLUB)에 자동 저장됩니다.</li>
       <li><strong>과거 기록 수정:</strong> 완료된 과거 모임도 <code>수정</code> 버튼으로 날짜·테마·참여자를 고치면 개인 기록까지 함께 동기화됩니다.</li>
       <li><strong>필터:</strong> 상태(예정/완료)와 연월별로 과거 모임 이력을 빠르게 찾아볼 수 있습니다.</li>
+    </ul>
+  `,
+  "member-log": `
+    <strong>회원별 활동 조회 사용법</strong>
+    <ul>
+      <li><strong>개인 화면 그대로 조회:</strong> 상단에서 회원을 고르면 해당 회원이 본인 화면에서 보는 것과 똑같은 활동 목록을 확인할 수 있습니다.</li>
+      <li><strong>수정 모드 토글:</strong> 토글을 켜면 실제 그 회원이 누르는 것처럼 <code>미체험 ↔ 개인</code>을 원클릭으로 대신 수정할 수 있습니다.</li>
+      <li><strong>ESC 기록 보호:</strong> <code>🔒 ESC</code> 공식 기록은 수정 모드에서도 잠금 상태가 유지됩니다.</li>
     </ul>
   `,
   master: `
@@ -1129,7 +1324,43 @@ function bindEvents() {
     }
   });
 
-  // 탭 3-1: 회원 관리 (조회/수정 토글)
+  // 탭 3: 회원별 활동 조회 (회원 선택 + 수정 토글 + 필터)
+  document.getElementById("inspect-mbr-id").addEventListener("change", (e) => {
+    state.inspectMbrId = e.target.value;
+    renderInspectThemes();
+  });
+
+  document.getElementById("inspect-edit-toggle").addEventListener("change", (e) => {
+    state.inspectEditMode = e.target.checked;
+    renderInspectThemes();
+  });
+
+  document.querySelectorAll("#inspect-seg-group .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#inspect-seg-group .seg-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.inspectFilter = btn.dataset.inspectFilter;
+      renderInspectThemes();
+    });
+  });
+
+  document.getElementById("inspect-horror-filter").addEventListener("change", renderInspectThemes);
+  document.getElementById("inspect-region-filter").addEventListener("change", renderInspectThemes);
+  document.getElementById("inspect-search").addEventListener("input", renderInspectThemes);
+
+  document.getElementById("inspect-theme-tbody").addEventListener("click", (e) => {
+    if (!state.inspectEditMode) return;
+    const btn = e.target.closest("[data-inspect-toggle]");
+    if (!btn || btn.disabled) return;
+    toggleInspectPersonalActivity(
+      btn.dataset.inspectToggle,
+      btn.dataset.actvId || "",
+      btn.dataset.done === "true",
+      btn
+    );
+  });
+
+  // 탭 4-1: 회원 관리 (조회/수정 토글)
   document.getElementById("btn-toggle-member-edit").addEventListener("click", () => {
     state.memberEditMode = !state.memberEditMode;
     renderMasterTab();

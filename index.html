@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark" />
   <title>ESC 방탈출 동호회</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=2" />
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
 </head>
 <body>
   <!-- =========================================================
@@ -141,6 +141,9 @@
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="schedules">
             월별 모임 관리
           </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="member-log">
+            회원별 활동 조회
+          </button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="master">
             회원 · 테마 · 기록 관리
           </button>
@@ -269,7 +272,62 @@
         </div>
       </section>
 
-      <!-- 탭 3: 회원 · 테마 · 기록 관리 -->
+      <!-- 탭 3: 회원별 활동 조회 (개인 화면 동일 UI + 수정 토글) -->
+      <section id="tab-member-log" class="tab-panel" hidden>
+        <div class="card">
+          <div class="card-head inspect-head">
+            <div class="inspect-selector">
+              <label for="inspect-mbr-id" class="sr-only">조회할 회원 선택</label>
+              <select id="inspect-mbr-id" aria-label="조회할 회원 선택"></select>
+              <label class="toggle-switch" title="켜면 선택한 회원의 미체험 ↔ 개인 기록을 직접 전환할 수 있습니다">
+                <input id="inspect-edit-toggle" type="checkbox" />
+                <span class="toggle-track" aria-hidden="true"></span>
+                <span class="toggle-label">수정 모드</span>
+              </label>
+            </div>
+            <div id="inspect-summary" class="summary-pills" aria-live="polite"></div>
+          </div>
+          <p id="inspect-mode-hint" class="muted">
+            조회 전용 모드입니다. 수정이 필요하면 위 수정 모드 토글을 켜세요.
+          </p>
+        </div>
+
+        <section class="toolbar" aria-label="회원 활동 필터">
+          <div id="inspect-seg-group" class="segmented" role="group" aria-label="체험 여부 필터">
+            <button type="button" class="seg-btn active" data-inspect-filter="ALL">전체</button>
+            <button type="button" class="seg-btn" data-inspect-filter="TODO">미체험</button>
+            <button type="button" class="seg-btn" data-inspect-filter="CLUB">ESC</button>
+            <button type="button" class="seg-btn" data-inspect-filter="PRSN">개인</button>
+          </div>
+          <div class="toolbar-right">
+            <select id="inspect-horror-filter" aria-label="공포 테마 필터">
+              <option value="">전체 장르</option>
+              <option value="NO_HORROR">공포 제외</option>
+              <option value="ONLY_HORROR">공포만 보기</option>
+            </select>
+            <select id="inspect-region-filter" aria-label="지역 필터">
+              <option value="">전체 지역</option>
+            </select>
+            <input id="inspect-search" type="search" placeholder="매장명 또는 테마명 검색" aria-label="테마 검색" />
+          </div>
+        </section>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="col-status">체험 여부</th>
+                <th class="col-fit">지역</th>
+                <th class="col-fit">매장</th>
+                <th>테마명</th>
+              </tr>
+            </thead>
+            <tbody id="inspect-theme-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 탭 4: 회원 · 테마 · 기록 관리 -->
       <section id="tab-master" class="tab-panel" hidden>
         <div class="subtabs" role="tablist">
           <button type="button" class="seg-btn active" data-subtab="members">회원 관리</button>
@@ -394,6 +452,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="./config.js"></script>
-  <script src="./app.js?v=2"></script>
+  <script src="./app.js?v=3"></script>
 </body>
 </html>
