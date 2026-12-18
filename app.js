@@ -133,6 +133,11 @@ function showToast(message) {
 // =====================================================================
 // 1. 로그인 / 로그아웃 / 모드 전환
 // =====================================================================
+function clearLegacyLocalStorage() {
+  localStorage.removeItem("esc_login_id");
+  localStorage.removeItem("esc_emp_no");
+}
+
 async function loginWithCredentials(loginId, empNo, isAuto = false) {
   const errEl = document.getElementById("login-error");
   const submitBtn = document.querySelector('#login-form button[type="submit"]');
@@ -143,18 +148,31 @@ async function loginWithCredentials(loginId, empNo, isAuto = false) {
   }
 
   try {
-    const rows = await sbRpc("fn_login", {
+    const res = await sbRpc("fn_login", {
       p_login_id: loginId,
       p_emp_no: empNo,
     });
-    if (!rows || rows.length === 0) {
+
+    // 신버전 JSONB({ ok, member, error })와 구버전 배열 응답 모두 안전하게 처리
+    let member = null;
+    if (Array.isArray(res)) {
+      member = res[0] || null;
+    } else if (res && typeof res === "object") {
+      if (res.ok === false) {
+        throw new Error(res.error || "아이디 또는 비밀번호(사번)가 일치하지 않습니다.");
+      }
+      member = res.member || null;
+    }
+    if (!member) {
       throw new Error("아이디 또는 비밀번호(사번)가 일치하지 않습니다.");
     }
-    const member = rows[0];
+
     state.user = member;
     state.credentials = { loginId: member.login_id, empNo: empNo.trim() };
-    localStorage.setItem("esc_login_id", member.login_id);
-    localStorage.setItem("esc_emp_no", empNo.trim());
+    // 브라우저/탭을 닫으면 자격증명이 자동 삭제되도록 sessionStorage 사용
+    sessionStorage.setItem("esc_login_id", member.login_id);
+    sessionStorage.setItem("esc_emp_no", empNo.trim());
+    clearLegacyLocalStorage();
 
     document.getElementById("login-view").hidden = true;
     document.getElementById("app-view").hidden = false;
@@ -169,10 +187,11 @@ async function loginWithCredentials(loginId, empNo, isAuto = false) {
 
     await switchMode("member");
   } catch (err) {
-    // 자동 로그인 실패 시 저장된 옛날 계정 정보를 정리합니다.
+    // 자동 로그인 실패 시 저장된 세션 정보를 정리합니다.
     if (isAuto) {
-      localStorage.removeItem("esc_login_id");
-      localStorage.removeItem("esc_emp_no");
+      sessionStorage.removeItem("esc_login_id");
+      sessionStorage.removeItem("esc_emp_no");
+      clearLegacyLocalStorage();
       return;
     }
     errEl.textContent = err.message;
@@ -188,8 +207,41 @@ async function loginWithCredentials(loginId, empNo, isAuto = false) {
 function logout() {
   state.user = null;
   state.credentials = { loginId: "", empNo: "" };
-  localStorage.removeItem("esc_login_id");
-  localStorage.removeItem("esc_emp_no");
+  state.mode = "member";
+  state.memberThemes = [];
+  state.memberFilter = "ALL";
+  state.adminData = { members: [], themes: [], activities: [], schedules: [] };
+  state.matcherSelectedMbrIds.clear();
+  state.schedSelectedMbrIds.clear();
+  state.editingSchdId = null;
+  state.memberEditMode = false;
+  state.themeEditMode = false;
+  state.inspectMbrId = "";
+  state.inspectFilter = "ALL";
+  state.inspectEditMode = false;
+
+  sessionStorage.removeItem("esc_login_id");
+  sessionStorage.removeItem("esc_emp_no");
+  clearLegacyLocalStorage();
+
+  // 이전 사용자 필터·검색어·토글 UI 상태 초기화
+  document.querySelectorAll("#member-view .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.filter === "ALL");
+  });
+  document.getElementById("member-horror-filter").value = "";
+  document.getElementById("member-region-filter").value = "";
+  document.getElementById("member-search").value = "";
+  document.getElementById("member-theme-tbody").innerHTML = "";
+
+  document.querySelectorAll("#inspect-seg-group .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.inspectFilter === "ALL");
+  });
+  document.getElementById("inspect-horror-filter").value = "";
+  document.getElementById("inspect-region-filter").value = "";
+  document.getElementById("inspect-search").value = "";
+  document.getElementById("inspect-edit-toggle").checked = false;
+  document.getElementById("inspect-theme-tbody").innerHTML = "";
+
   document.getElementById("app-view").hidden = true;
   document.getElementById("login-view").hidden = false;
   document.getElementById("login-id-input").value = "";
@@ -236,27 +288,33 @@ async function loadMemberThemes() {
   renderMemberThemes();
 }
 
-function renderMemberThemes() {
-  const all = state.memberThemes;
+// 활동 기록 요약·필터·표 공통 렌더러 (일반 회원 화면 & 어드민 회원별 활동 조회 공용)
+function renderActivityListView({
+  all,
+  statusFilter,
+  horrorFilter,
+  region,
+  keyword,
+  summaryEl,
+  tbodyEl,
+  editable,
+  toggleAttr,
+}) {
   const clubCnt = all.filter((t) => t.actv_type_cd === "CLUB").length;
   const prsnCnt = all.filter((t) => t.actv_type_cd === "PRSN").length;
   const todoCnt = all.length - clubCnt - prsnCnt;
 
-  document.getElementById("member-summary").innerHTML = `
+  summaryEl.innerHTML = `
     <span class="pill">전체 <strong>${all.length}</strong></span>
     <span class="pill">미체험 <strong>${todoCnt}</strong></span>
     <span class="pill pill-club">ESC <strong>${clubCnt}</strong></span>
     <span class="pill pill-prsn">개인 <strong>${prsnCnt}</strong></span>
   `;
 
-  const region = document.getElementById("member-region-filter").value;
-  const horrorFilter = document.getElementById("member-horror-filter").value;
-  const keyword = document.getElementById("member-search").value.trim().toLowerCase();
-
   const filtered = all.filter((t) => {
-    if (state.memberFilter === "TODO" && t.actv_type_cd) return false;
-    if (state.memberFilter === "CLUB" && t.actv_type_cd !== "CLUB") return false;
-    if (state.memberFilter === "PRSN" && t.actv_type_cd !== "PRSN") return false;
+    if (statusFilter === "TODO" && t.actv_type_cd) return false;
+    if (statusFilter === "CLUB" && t.actv_type_cd !== "CLUB") return false;
+    if (statusFilter === "PRSN" && t.actv_type_cd !== "PRSN") return false;
     if (horrorFilter === "NO_HORROR" && t.horr_yn === "Y") return false;
     if (horrorFilter === "ONLY_HORROR" && t.horr_yn !== "Y") return false;
     if (region && t.rgn_nm !== region) return false;
@@ -267,25 +325,15 @@ function renderMemberThemes() {
     return true;
   });
 
-  const tbody = document.getElementById("member-theme-tbody");
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">조건에 맞는 테마가 없습니다.</td></tr>`;
+    tbodyEl.innerHTML = `<tr><td colspan="4" class="empty-cell">조건에 맞는 테마가 없습니다.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = filtered
+  tbodyEl.innerHTML = filtered
     .map((t) => {
-      // 체험 여부 통합 셀: ESC(파랑 채움·잠금) / 개인(초록 채움·클릭 해제) / 미체험(투명 점선·클릭 체크)
       let rowClass = "row-todo";
-      let statusCell = `
-        <button
-          type="button"
-          class="badge badge-todo badge-toggle"
-          data-personal-toggle="${t.thm_id}"
-          data-done="true"
-          title="클릭하면 개인 체험으로 변경됩니다"
-        >미체험</button>
-      `;
+      let statusCell;
 
       if (t.actv_type_cd === "CLUB") {
         rowClass = "row-club";
@@ -293,15 +341,30 @@ function renderMemberThemes() {
         statusCell = `<span class="badge badge-club badge-static" title="${escapeHtml(titleTip)}">🔒 ESC</span>`;
       } else if (t.actv_type_cd === "PRSN") {
         rowClass = "row-prsn";
-        statusCell = `
-          <button
-            type="button"
-            class="badge badge-prsn badge-toggle"
-            data-personal-toggle="${t.thm_id}"
-            data-done="false"
-            title="클릭하면 미체험으로 변경됩니다"
-          >✓ 개인</button>
-        `;
+        statusCell = editable
+          ? `
+            <button
+              type="button"
+              class="badge badge-prsn badge-toggle"
+              ${toggleAttr}="${t.thm_id}"
+              data-actv-id="${escapeHtml(t.actv_id || "")}"
+              data-done="false"
+              title="클릭하면 미체험으로 변경됩니다"
+            >✓ 개인</button>
+          `
+          : `<span class="badge badge-prsn badge-static">✓ 개인</span>`;
+      } else {
+        statusCell = editable
+          ? `
+            <button
+              type="button"
+              class="badge badge-todo badge-toggle"
+              ${toggleAttr}="${t.thm_id}"
+              data-done="true"
+              title="클릭하면 개인 체험으로 변경됩니다"
+            >미체험</button>
+          `
+          : `<span class="badge badge-todo badge-static">미체험</span>`;
       }
 
       return `
@@ -314,6 +377,20 @@ function renderMemberThemes() {
       `;
     })
     .join("");
+}
+
+function renderMemberThemes() {
+  renderActivityListView({
+    all: state.memberThemes,
+    statusFilter: state.memberFilter,
+    horrorFilter: document.getElementById("member-horror-filter").value,
+    region: document.getElementById("member-region-filter").value,
+    keyword: document.getElementById("member-search").value.trim().toLowerCase(),
+    summaryEl: document.getElementById("member-summary"),
+    tbodyEl: document.getElementById("member-theme-tbody"),
+    editable: true,
+    toggleAttr: "data-personal-toggle",
+  });
 }
 
 async function togglePersonalActivity(thmId, done, btnEl) {
@@ -332,7 +409,7 @@ async function togglePersonalActivity(thmId, done, btnEl) {
 }
 
 // =====================================================================
-// 3. 운영진: 전체 데이터 로드 및 4개 탭 렌더링
+// 3. 운영진: 전체 데이터 로드 및 3개 탭 렌더링
 // =====================================================================
 async function loadAdminBootstrap() {
   if (!state.adminData.themes.length) {
@@ -769,87 +846,17 @@ function renderInspectThemes() {
     };
   });
 
-  const clubCnt = all.filter((t) => t.actv_type_cd === "CLUB").length;
-  const prsnCnt = all.filter((t) => t.actv_type_cd === "PRSN").length;
-  const todoCnt = all.length - clubCnt - prsnCnt;
-
-  document.getElementById("inspect-summary").innerHTML = `
-    <span class="pill">전체 <strong>${all.length}</strong></span>
-    <span class="pill">미체험 <strong>${todoCnt}</strong></span>
-    <span class="pill pill-club">ESC <strong>${clubCnt}</strong></span>
-    <span class="pill pill-prsn">개인 <strong>${prsnCnt}</strong></span>
-  `;
-
-  const region = document.getElementById("inspect-region-filter").value;
-  const horrorFilter = document.getElementById("inspect-horror-filter").value;
-  const keyword = document.getElementById("inspect-search").value.trim().toLowerCase();
-
-  const filtered = all.filter((t) => {
-    if (state.inspectFilter === "TODO" && t.actv_type_cd) return false;
-    if (state.inspectFilter === "CLUB" && t.actv_type_cd !== "CLUB") return false;
-    if (state.inspectFilter === "PRSN" && t.actv_type_cd !== "PRSN") return false;
-    if (horrorFilter === "NO_HORROR" && t.horr_yn === "Y") return false;
-    if (horrorFilter === "ONLY_HORROR" && t.horr_yn !== "Y") return false;
-    if (region && t.rgn_nm !== region) return false;
-    if (keyword) {
-      const hay = `${t.rgn_nm} ${t.cafe_nm} ${t.thm_nm}`.toLowerCase();
-      if (!hay.includes(keyword)) return false;
-    }
-    return true;
+  renderActivityListView({
+    all,
+    statusFilter: state.inspectFilter,
+    horrorFilter: document.getElementById("inspect-horror-filter").value,
+    region: document.getElementById("inspect-region-filter").value,
+    keyword: document.getElementById("inspect-search").value.trim().toLowerCase(),
+    summaryEl: document.getElementById("inspect-summary"),
+    tbodyEl: tbody,
+    editable: state.inspectEditMode,
+    toggleAttr: "data-inspect-toggle",
   });
-
-  if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">조건에 맞는 테마가 없습니다.</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = filtered
-    .map((t) => {
-      let rowClass = "row-todo";
-      let statusCell;
-
-      if (t.actv_type_cd === "CLUB") {
-        rowClass = "row-club";
-        const titleTip = t.actv_ym ? `ESC 공식 활동 (${t.actv_ym}) - 수정 불가` : "ESC 공식 활동 - 수정 불가";
-        statusCell = `<span class="badge badge-club badge-static" title="${escapeHtml(titleTip)}">🔒 ESC</span>`;
-      } else if (t.actv_type_cd === "PRSN") {
-        rowClass = "row-prsn";
-        statusCell = state.inspectEditMode
-          ? `
-            <button
-              type="button"
-              class="badge badge-prsn badge-toggle"
-              data-inspect-toggle="${t.thm_id}"
-              data-actv-id="${escapeHtml(t.actv_id || "")}"
-              data-done="false"
-              title="클릭하면 미체험으로 변경됩니다"
-            >✓ 개인</button>
-          `
-          : `<span class="badge badge-prsn badge-static">✓ 개인</span>`;
-      } else {
-        statusCell = state.inspectEditMode
-          ? `
-            <button
-              type="button"
-              class="badge badge-todo badge-toggle"
-              data-inspect-toggle="${t.thm_id}"
-              data-done="true"
-              title="클릭하면 개인 체험으로 변경됩니다"
-            >미체험</button>
-          `
-          : `<span class="badge badge-todo badge-static">미체험</span>`;
-      }
-
-      return `
-        <tr class="${rowClass}">
-          <td class="col-status">${statusCell}</td>
-          <td class="col-fit">${escapeHtml(t.rgn_nm)}</td>
-          <td class="col-fit">${escapeHtml(t.cafe_nm)}</td>
-          <td><strong>${escapeHtml(t.thm_nm)}</strong>${horrorBadge(t.horr_yn)}</td>
-        </tr>
-      `;
-    })
-    .join("");
 }
 
 async function toggleInspectPersonalActivity(thmId, actvId, done, btnEl) {
@@ -857,16 +864,33 @@ async function toggleInspectPersonalActivity(thmId, actvId, done, btnEl) {
   if (btnEl) btnEl.disabled = true;
   try {
     if (done) {
-      await sbAuthedRpc("fn_admin_upsert_activity", {
+      const res = await sbAuthedRpc("fn_admin_upsert_activity", {
         p_mbr_id: state.inspectMbrId,
         p_thm_id: thmId,
         p_actv_type_cd: "PRSN",
         p_actv_ym: null,
       });
+      // 전체 부트스트랩 재조회 없이 로컬 활동 목록에 즉시 반영
+      state.adminData.activities = state.adminData.activities.filter(
+        (a) => !(a.mbr_id === state.inspectMbrId && a.thm_id === thmId)
+      );
+      state.adminData.activities.unshift({
+        actv_id: (res && res.actv_id) || "",
+        mbr_id: state.inspectMbrId,
+        thm_id: thmId,
+        schd_id: null,
+        actv_ym: null,
+        actv_type_cd: "PRSN",
+      });
     } else if (actvId) {
       await sbAuthedRpc("fn_admin_delete_activity", { p_actv_id: actvId });
+      state.adminData.activities = state.adminData.activities.filter((a) => a.actv_id !== actvId);
     }
-    await loadAdminBootstrap();
+    // 영향받는 화면만 가볍게 갱신
+    renderInspectThemes();
+    renderMatcherResults();
+    renderAdminRecords();
+
     const mbrNm = state.adminData.members.find((m) => m.mbr_id === state.inspectMbrId)?.mbr_nm || "선택 회원";
     showToast(
       done
@@ -1402,8 +1426,8 @@ function bindEvents() {
       // 운영진 본인의 아이디/사번을 바꾼 경우 현재 세션 자격증명도 즉시 갱신
       if (state.user && state.user.mbr_id === mbrId) {
         state.credentials = { loginId: newLoginId, empNo: newEmpNo };
-        localStorage.setItem("esc_login_id", newLoginId);
-        localStorage.setItem("esc_emp_no", newEmpNo);
+        sessionStorage.setItem("esc_login_id", newLoginId);
+        sessionStorage.setItem("esc_emp_no", newEmpNo);
       }
       await loadAdminBootstrap();
       showToast("회원 정보를 저장했습니다.");
@@ -1513,11 +1537,12 @@ function bindEvents() {
   });
 }
 
-// 초기 실행
+// 초기 실행 (이전 버전 localStorage 평문 사번 잔여분 정리)
 bindEvents();
 updateAdminHelp("matcher");
-const savedLoginId = localStorage.getItem("esc_login_id");
-const savedEmpNo = localStorage.getItem("esc_emp_no");
+clearLegacyLocalStorage();
+const savedLoginId = sessionStorage.getItem("esc_login_id");
+const savedEmpNo = sessionStorage.getItem("esc_emp_no");
 if (savedLoginId && savedEmpNo) {
   loginWithCredentials(savedLoginId, savedEmpNo, true);
 }
