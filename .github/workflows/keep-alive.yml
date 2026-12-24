@@ -1,0 +1,21 @@
+# Supabase 무료 플랜 7일 미사용 자동 일시정지(Pause) 방지용 주기적 헬스체크
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # 매 3일마다 UTC 00:00 (한국시간 오전 9시) 자동 실행
+    - cron: "0 0 */3 * *"
+  # GitHub Actions 탭에서 수동으로 즉시 실행 테스트 가능
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase healthcheck RPC
+        run: |
+          curl --fail --silent --show-error \
+            -X POST "https://hjvdjrjokaniilvbipao.supabase.co/rest/v1/rpc/fn_healthcheck" \
+            -H "apikey: sb_publishable_1_2UwVcOBvmRC7WUDiAIuw_pJvEQChz" \
+            -H "Content-Type: application/json" \
+            -d '{}'
