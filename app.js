@@ -64,6 +64,94 @@ function sortRegions(list) {
   });
 }
 
+// 한글 초성 19자 목록 (유니코드 완성형 음절 '가'~'힣' 분해용)
+const KO_CHOSUNG = [
+  "ㄱ", "ㄲ", "ㄴ", "ㄷ", "ㄸ", "ㄹ", "ㅁ", "ㅂ", "ㅃ",
+  "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅉ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ",
+];
+const KO_CHOSUNG_SET = new Set(KO_CHOSUNG);
+
+// 소문자화 및 공백 제거 정규화
+function normalizeSearchText(text) {
+  return String(text ?? "")
+    .toLowerCase()
+    .replace(/\s+/g, "");
+}
+
+// 한글 완성형 1글자에서 초성 추출 (그 외 문자는 그대로 반환)
+function getChosungChar(ch) {
+  const code = ch.charCodeAt(0);
+  if (code >= 0xac00 && code <= 0xd7a3) {
+    return KO_CHOSUNG[Math.floor((code - 0xac00) / 588)];
+  }
+  return ch;
+}
+
+// 공백이 제거된 대상 문자열에서 순수 초성 또는 혼합어(예: 'ㅁㅅㄹ', '방ㅌㅊ', '2ㅎㅈ') 매칭
+function matchesWithChosung(normalizedTarget, normalizedToken) {
+  const tLen = normalizedTarget.length;
+  const qLen = normalizedToken.length;
+  if (qLen === 0) return true;
+  if (qLen > tLen) return false;
+
+  for (let i = 0; i <= tLen - qLen; i += 1) {
+    let matched = true;
+    for (let j = 0; j < qLen; j += 1) {
+      const qc = normalizedToken[j];
+      const tc = normalizedTarget[i + j];
+      if (KO_CHOSUNG_SET.has(qc)) {
+        if (getChosungChar(tc) !== qc) {
+          matched = false;
+          break;
+        }
+      } else if (tc !== qc) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+// 한글 초성 + 공백 무시 + 다중 단어 AND 검색 헬퍼 (외부 의존성 없음)
+function matchesKoreanSearch(query, ...fields) {
+  const trimmed = String(query ?? "").trim();
+  if (!trimmed) return true;
+
+  const normalizedFields = fields.map(normalizeSearchText).filter(Boolean);
+  if (!normalizedFields.length) return false;
+  const joinedNormalized = normalizedFields.join("");
+
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  return tokens.every((rawToken) => {
+    const token = normalizeSearchText(rawToken);
+    if (!token) return true;
+
+    // 1. 공백 무시 부분 문자열 매칭 (기존 검색 100% 호환 + 띄어쓰기 차이 허용)
+    if (
+      normalizedFields.some((field) => field.includes(token)) ||
+      joinedNormalized.includes(token)
+    ) {
+      return true;
+    }
+
+    // 2. 초성 포함 토큰 매칭 (필드 경계 오탐을 막기 위해 필드별로 검사)
+    let hasChosung = false;
+    for (const ch of token) {
+      if (KO_CHOSUNG_SET.has(ch)) {
+        hasChosung = true;
+        break;
+      }
+    }
+    if (hasChosung) {
+      return normalizedFields.some((field) => matchesWithChosung(field, token));
+    }
+
+    return false;
+  });
+}
+
 // =====================================================================
 // Supabase REST / RPC 호출 도우미
 // =====================================================================
@@ -318,9 +406,8 @@ function renderActivityListView({
     if (horrorFilter === "NO_HORROR" && t.horr_yn === "Y") return false;
     if (horrorFilter === "ONLY_HORROR" && t.horr_yn !== "Y") return false;
     if (region && t.rgn_nm !== region) return false;
-    if (keyword) {
-      const hay = `${t.rgn_nm} ${t.cafe_nm} ${t.thm_nm}`.toLowerCase();
-      if (!hay.includes(keyword)) return false;
+    if (keyword && !matchesKoreanSearch(keyword, t.rgn_nm, t.cafe_nm, t.thm_nm)) {
+      return false;
     }
     return true;
   });
@@ -385,7 +472,7 @@ function renderMemberThemes() {
     statusFilter: state.memberFilter,
     horrorFilter: document.getElementById("member-horror-filter").value,
     region: document.getElementById("member-region-filter").value,
-    keyword: document.getElementById("member-search").value.trim().toLowerCase(),
+    keyword: document.getElementById("member-search").value.trim(),
     summaryEl: document.getElementById("member-summary"),
     tbodyEl: document.getElementById("member-theme-tbody"),
     editable: true,
@@ -615,13 +702,11 @@ function setSelectedScheduleTheme(thmId) {
 function renderThemeSearchDropdown(query = "") {
   const dropdown = document.getElementById("sched-theme-dropdown");
   const selectedId = document.getElementById("sched-theme").value;
-  const q = query.trim().toLowerCase();
 
-  // 표시 여부 Y인 테마(또는 현재 수정 중인 테마) 대상 검색
+  // 표시 여부 Y인 테마(또는 현재 수정 중인 테마) 대상 초성·다중 단어 검색
   const list = state.adminData.themes.filter((t) => {
     if (t.use_yn !== "Y" && t.thm_id !== selectedId) return false;
-    if (!q) return true;
-    return `${t.rgn_nm} ${t.cafe_nm} ${t.thm_nm}`.toLowerCase().includes(q);
+    return matchesKoreanSearch(query, t.rgn_nm, t.cafe_nm, t.thm_nm);
   });
 
   if (!list.length) {
@@ -851,7 +936,7 @@ function renderInspectThemes() {
     statusFilter: state.inspectFilter,
     horrorFilter: document.getElementById("inspect-horror-filter").value,
     region: document.getElementById("inspect-region-filter").value,
-    keyword: document.getElementById("inspect-search").value.trim().toLowerCase(),
+    keyword: document.getElementById("inspect-search").value.trim(),
     summaryEl: document.getElementById("inspect-summary"),
     tbodyEl: tbody,
     editable: state.inspectEditMode,
