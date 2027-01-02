@@ -1,21 +1,67 @@
-# Supabase 무료 플랜 7일 미사용 자동 일시정지(Pause) 방지용 주기적 헬스체크
+# Supabase 무료 플랜 자동 일시정지(Pause) 방지 + GitHub Actions 60일 무활동 중지 방지
 name: Supabase Keep-Alive
 
 on:
   schedule:
-    # 매 3일마다 UTC 00:00 (한국시간 오전 9시) 자동 실행
-    - cron: "0 0 */3 * *"
+    # 하루 3회 (UTC 00:00, 08:00, 16:00 = 한국시간 09:00, 17:00, 01:00)
+    # Supabase 무료 플랜의 '매일 소량 DB 활동' 기준 충족
+    - cron: "0 0,8,16 * * *"
   # GitHub Actions 탭에서 수동으로 즉시 실행 테스트 가능
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Ping Supabase healthcheck RPC
+      - name: Ping Supabase healthcheck RPC (Read+Write heartbeat)
         run: |
-          curl --fail --silent --show-error \
+          RESPONSE=$(curl -sS --max-time 30 -w "\n%{http_code}" \
             -X POST "https://hjvdjrjokaniilvbipao.supabase.co/rest/v1/rpc/fn_healthcheck" \
             -H "apikey: sb_publishable_1_2UwVcOBvmRC7WUDiAIuw_pJvEQChz" \
             -H "Content-Type: application/json" \
-            -d '{}'
+            -d '{}')
+
+          HTTP_CODE=$(printf '%s\n' "$RESPONSE" | tail -n1)
+          BODY=$(printf '%s\n' "$RESPONSE" | sed '$d')
+
+          echo "HTTP Status: $HTTP_CODE"
+          echo "Response Body: $BODY"
+
+          if [ "$HTTP_CODE" -ne 200 ]; then
+            echo "::error::Healthcheck failed with HTTP status $HTTP_CODE"
+            exit 1
+          fi
+
+          if ! printf '%s' "$BODY" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'; then
+            echo "::error::Unexpected healthcheck response body: $BODY"
+            exit 1
+          fi
+
+          echo "Supabase Keep-Alive succeeded!"
+
+      # GitHub Actions 60일 무활동 자동 중지 방지: 마지막 커밋 후 45일 경과 시에만 빈 커밋 1건 푸시
+      - name: Checkout repository for 60-day inactivity check
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Reset GitHub 60-day workflow timer if >= 45 days idle
+        run: |
+          LAST_COMMIT_TS=$(git log -1 --format=%ct)
+          NOW_TS=$(date +%s)
+          ELAPSED_DAYS=$(( (NOW_TS - LAST_COMMIT_TS) / 86400 ))
+          echo "Days since last commit: ${ELAPSED_DAYS}"
+
+          if [ "$ELAPSED_DAYS" -ge 45 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "chore(keep-alive): reset 60-day GitHub Actions inactivity timer [skip ci]"
+            git push
+            echo "Pushed empty keep-alive commit to reset 60-day timer."
+          else
+            echo "Under 45 days since last commit; skipping empty commit."
+          fi
